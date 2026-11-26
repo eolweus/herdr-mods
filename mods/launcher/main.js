@@ -156,18 +156,20 @@ export default class Launcher extends View {
     run("pane.close", { pane: me });
   }
 
-  newSpace(cx, chat) {
+  // kind: null for a shell, "chat", or "history" (past chats in this folder on this machine).
+  newSpace(cx, kind) {
     const before = new Set(spaces().map((s) => s.id));
     run("space.new", { folder: this.cwd ?? undefined, machine: this.machine ?? "" });
-    if (!chat) return closeOverlay(props().overlay);
-    run("tab.new", { mod: "herdr-chat", props: this.chatProps() });
-    // space.new always starts with a shell tab; once the space shows up, drop it so only the chat remains.
+    if (!kind) return closeOverlay(props().overlay);
+    const mod = kind === "history" ? "chat-history" : "herdr-chat";
+    run("tab.new", { mod, props: kind === "history" ? { cwd: this.cwd, machine: this.machine } : this.chatProps() });
+    // space.new always starts with a shell tab; once the space shows up, drop it so only the new tab remains.
     cx.timer.after(400, () => {
       const made = spaces().find((s) => !before.has(s.id));
-      const chatTabs = new Set(panes().filter((x) => x.mod === "herdr-chat").map((x) => x.tab));
-      for (const t of made?.tabs ?? []) if (!chatTabs.has(t.id)) run("tab.close", { id: t.id, confirmed: true });
+      const keep = new Set(panes().filter((x) => x.mod === mod).map((x) => x.tab));
+      for (const t of made?.tabs ?? []) if (!keep.has(t.id)) run("tab.close", { id: t.id, confirmed: true });
       closeOverlay(props().overlay);
-      run("herdr-chat.focus");
+      if (kind === "chat") run("herdr-chat.focus");
     });
   }
 
@@ -185,13 +187,14 @@ export default class Launcher extends View {
   }
 
   claude(cx) {
-    if (this.mode === "space") return this.newSpace(cx, true);
+    if (this.mode === "space") return this.newSpace(cx, "chat");
     if (this.mode === "tab") return this.fillTab({ mod: "herdr-chat", props: this.chatProps() });
     const chat = { mod: "herdr-chat", props: this.chatProps() };
     this.replace((source) => run("pane.split", { pane: source, direction: this.direction, ...chat }), () => this.fillTab(chat));
   }
 
-  history() {
+  history(cx) {
+    if (this.mode === "space") return this.newSpace(cx, "history");
     const split = { mod: "chat-history" };
     if (this.mode === "tab") return this.fillTab(split);
     this.replace((source) => run("pane.split", { pane: source, direction: this.direction, ...split }), () => this.fillTab(split));
@@ -222,7 +225,7 @@ export default class Launcher extends View {
     else if (k === "c") this.claude(cx);
     else if (k === "f") this.pickFolder();
     else if (k === "b" && this.canBrowse()) this.browser();
-    else if (k === "h" && this.mode !== "space") this.history();
+    else if (k === "h") this.history(cx);
     else if (k === "m" && this.mode === "space") this.nextMachine(cx);
     else if (k === "q") this.dismiss();
     cx.notify();
@@ -248,8 +251,10 @@ export default class Launcher extends View {
     const badge = (k) => div().w(26).h(26).flex_none().flex().items_center().justify_center().rounded(7)
       .border_1().border_color(t.input).bg(t.raised).text_size(12.5).font_semibold().text_color(t.accent).child(k.toUpperCase());
     const others = machines().filter((m) => m.layout !== "unavailable").length > 1;
-    const actions = this.mode === "space" && others ? [...ACTIONS, ["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]]
-      : [...ACTIONS, ...(this.canBrowse() ? [BROWSER] : []), ...(this.mode === "space" ? [] : [HISTORY])];
+    const spaceHistory = ["h", "History", `Past chats in this folder on ${this.machine ?? "this computer"}`];
+    const actions = this.mode === "space"
+      ? [...ACTIONS, spaceHistory, ...(others ? [["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]] : [])]
+      : [...ACTIONS, ...(this.canBrowse() ? [BROWSER] : []), HISTORY];
     const menu = v_flex().gap(4).w(340).children(actions.map(([k, label, hint]) => {
       return h_flex().id(`launch-${k}`).gap(14).px(12).py(9).items_center().rounded(10)
         .cursor_pointer().hover((s) => s.bg(t.hover))
