@@ -156,13 +156,13 @@ export default class Launcher extends View {
     run("pane.close", { pane: me });
   }
 
-  // kind: null for a shell, "chat", or "history" (past chats in this folder on this machine).
+  // kind: null for a shell, "chat", or "history".
   newSpace(cx, kind) {
     const before = new Set(spaces().map((s) => s.id));
     run("space.new", { folder: this.cwd ?? undefined, machine: this.machine ?? "" });
     if (!kind) return closeOverlay(props().overlay);
     const mod = kind === "history" ? "chat-history" : "herdr-chat";
-    run("tab.new", { mod, props: kind === "history" ? { cwd: this.cwd, machine: this.machine } : this.chatProps() });
+    run("tab.new", { mod, ...(kind === "chat" && { props: this.chatProps() }) });
     // space.new always starts with a shell tab; once the space shows up, drop it so only the new tab remains.
     cx.timer.after(400, () => {
       const made = spaces().find((s) => !before.has(s.id));
@@ -251,9 +251,8 @@ export default class Launcher extends View {
     const badge = (k) => div().w(26).h(26).flex_none().flex().items_center().justify_center().rounded(7)
       .border_1().border_color(t.input).bg(t.raised).text_size(12.5).font_semibold().text_color(t.accent).child(k.toUpperCase());
     const others = machines().filter((m) => m.layout !== "unavailable").length > 1;
-    const spaceHistory = ["h", "History", `Past chats in this folder on ${this.machine ?? "this computer"}`];
     const actions = this.mode === "space"
-      ? [...ACTIONS, spaceHistory, ...(others ? [["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]] : [])]
+      ? [...ACTIONS, HISTORY, ...(others ? [["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]] : [])]
       : [...ACTIONS, ...(this.canBrowse() ? [BROWSER] : []), HISTORY];
     const menu = v_flex().gap(4).w(340).children(actions.map(([k, label, hint]) => {
       return h_flex().id(`launch-${k}`).gap(14).px(12).py(9).items_center().rounded(10)
