@@ -37,6 +37,7 @@ const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const showWork = () => run("layout.select", { stack: "work-stack", child: "work" });
 // Sections group spaces under a foldable header; written by the space-sections mod too.
 const sections = () => shared("space.sections") ?? [];
+const refMenu = (target) => openOverlay({ mod: "space-sections", kind: "popup", width: 200, height: 80, props: { tab: "agent", target } });
 const sectionOf = () => new Map(sections().flatMap((s) => s.spaces.map((id) => [id, s])));
 function moveTo(space, section) {
   setShared("space.sections", sections().map((s) => ({ ...s, spaces: s.id === section ? [...s.spaces.filter((id) => id !== space), space] : s.spaces.filter((id) => id !== space) })));
@@ -367,6 +368,7 @@ export default class Spaces extends View {
       })
       .tooltip(`${kind} ${h.id} · running on ${machine}${h.result ? ` · ${h.result}` : ""}${h.name && h.name !== title ? `\n${h.name}` : ""}${reported}`)
       .on_click(() => this.openHandoff(h, from))
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); refMenu({ chat: { machine: h.machine ?? null, key: h.key, title, folder: h.cwd ?? null } }); })
       .child(div().absolute().left(0).top(5).bottom(5).w(2).rounded(1).bg(kc))
       .child(line)
       .when(Boolean(note), (el) => el.child(div().pl(20).truncate().text_size(11).text_color(asking ? t.blocked : t.dim).child(note)));
@@ -757,6 +759,7 @@ export default class Spaces extends View {
       .when(a.focused, (el) => el.bg(t.hover))
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click(() => (showWork(), run("pane.focus", { pane: a.pane })))
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); refMenu({ pane: a.pane }); })
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().child(this.agentLabel(a)))
       .child(this.agentStatus(t, a.status));
