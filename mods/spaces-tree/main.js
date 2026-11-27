@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand } from "herdr";
+import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand, notify } from "herdr";
 import { Handoffs, HANDOFF, kindColor, isHandoffKey, closing, markDone } from "./handoffs.js";
 
 function find(node, id) {
@@ -177,6 +177,7 @@ export default class Spaces extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1);
+        if (c === "companion") this.companion();
         cx.notify();
       }
     });
@@ -548,6 +549,45 @@ export default class Spaces extends View {
       && this.ordering.machines.every(name => machines().some(m => m.name === name && m.layout === "ready"));
   }
 
+  // A Mac terminal can't have a pane in another machine's space; it goes in a Mac space listed under that one.
+  async companion() {
+    const q = shared("space.companion.request");
+    if (!q) return;
+    setShared("space.companion.request", null);
+    const all = spaces();
+    const map = Object.fromEntries(Object.entries(shared("space.companions") ?? {}).filter(([id]) => all.some((s) => s.id === id)));
+    const mac = Object.keys(map).find((id) => map[id] === q.remote);
+    if (mac) {
+      run("space.select", { id: mac });
+      run("terminal.open", { argv: q.argv, place: "tab" });
+    } else {
+      const r = await exec("/bin/zsh", ["-lc", 'exec herdr-app do space.new "$1"', "zsh", JSON.stringify({ name: q.name, machine: "", argv: q.argv, focus: true })]);
+      const id = JSON.parse(r.stdout || "{}").space;
+      if (id) map[id] = q.remote;
+      else notify({ title: "Couldn't make a Mac space", body: r.stderr?.trim() || r.stdout.trim(), level: "error" });
+    }
+    setShared("space.companions", map);
+  }
+
+  // Each companion right after its space (and that space's worktrees), counted under the space's machine.
+  withCompanions(rows) {
+    const map = shared("space.companions") ?? {};
+    const kids = rows.filter((r) => map[r.w.id] && rows.some((p) => p.w.id === map[r.w.id]));
+    if (!kids.length) return rows;
+    const out = [];
+    const rest = rows.filter((r) => !kids.includes(r));
+    rest.forEach((r, n) => {
+      out.push(r);
+      const next = rest[n + 1];
+      if (next?.tree) return;
+      let main = r;
+      for (let k = n; k >= 0 && rest[k].tree; k--) main = rest[k - 1] ?? main;
+      const mine = kids.filter((c) => map[c.w.id] === main.w.id);
+      mine.forEach((c, j) => out.push({ ...c, tree: j === mine.length - 1 ? "└─" : "├─", companion: true, home: main.w.machine ?? null }));
+    });
+    return out;
+  }
+
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
     const sp = spaces(), ps = panes();
@@ -599,7 +639,7 @@ export default class Spaces extends View {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
-    const rows = this.ordered();
+    const rows = this.withCompanions(this.ordered());
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -622,7 +662,7 @@ export default class Spaces extends View {
     }
     const machineNames = [null, ...remote];
     return machineNames.flatMap((m) => {
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
+      const mine = rows.filter((r) => (r.home !== undefined ? r.home : r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
@@ -853,7 +893,7 @@ export default class Spaces extends View {
       .when(open, (el) => el.children(mine.flatMap((a) => [this.agentRow(a, t, r.tree), ...this.handoffRows(`p:${a.pane}`, r.tree ? 2 : 1, t, a.pane)])));
   }
 
-  spaceRow({ w, i, g, tree }, mine, t) {
+  spaceRow({ w, i, g, tree, companion }, mine, t) {
     const on = w.active;
     // A space with one agent is shown as that agent.
     const solo = mine.length === 1 ? mine[0] : null;
@@ -914,7 +954,7 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(22).child(svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(22).flex_none().rounded(6).bg(fill).items_center().justify_center().text_size(12).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
           .child(div().id(`space-name-${w.id}`).flex_initial().min_w(SIDE_MIN).truncate().text_size(14).font_medium().text_color(t.foreground)
             .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
