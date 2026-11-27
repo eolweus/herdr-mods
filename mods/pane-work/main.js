@@ -6,7 +6,29 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared } from "herdr";
+import { panes, props, run, theme, home, layout, shared, terminals, machines } from "herdr";
+
+// Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
+function paneMachine(p) {
+  const info = p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`);
+  if (info) return info.machine ?? null;
+  const t = p.terminal && terminals().find((x) => x.address === p.terminal);
+  const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
+  if (host && machines().some((m) => m.name === host)) return host;
+  return p.pane.includes("/") ? p.pane.split("/")[0] : null;
+}
+
+// The host of `ssh [options] host [command]`; the launcher's own wrapper passes it as $1.
+function sshHost(argv) {
+  if (!argv?.length) return null;
+  let i = argv[0] === "ssh" || argv[0]?.endsWith("/ssh") ? 1 : 0;
+  if (!i && argv[0]?.startsWith("-")) return null;
+  for (; i < argv.length; i++) {
+    if (/^-[BbcDEeFIiJLlmOoPpQRSWw]$/.test(argv[i])) i++;
+    else if (!argv[i].startsWith("-")) return argv[i].split("@").pop() || null;
+  }
+  return null;
+}
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -70,17 +92,17 @@ export default class Pane extends View {
     const session = chat ? chat.title : p.program?.agent && p.title && p.title !== p.program.name ? p.title.replace(/^[^\p{L}\p{N}]+/u, "") : null;
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";
-    // A handoff's chat opens in the sender's space but runs on its own machine.
-    const info = chat && shared(`herdr-chat:info:${pane}`);
-    const machine = info ? info.machine ?? null : pane.includes("/") ? pane.split("/")[0] : null;
+    const machine = paneMachine(p);
+    // Over ssh, the live folder is this end's, not the remote shell's.
+    const away = !chat && machine !== (pane.includes("/") ? pane.split("/")[0] : null);
     const mc = (shared("machine.colors") ?? {})[machine ?? "local"];
-    return h_flex()
+    return div().size_full().bg(t.background).child(h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
       .px(10)
       .gap(8)
       .items_center()
-      .bg(t.background)
+      .when(Boolean(mc), el => el.bg(mc + "14"))
       .when(bottom, el => el.border_t(1))
       .when(!bottom, el => el.border_b(1))
       .border_color(mc ? mc + "88" : t.border)
@@ -90,7 +112,7 @@ export default class Pane extends View {
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .when(Boolean(session), el => el.child(div().flex_initial().min_w(40).truncate().text_color(t.muted).child(session)))
-      .child(div().flex_1().truncate().text_color(t.dim).child(chat ? chat.folder ?? "" : folder(p.cwd)))
+      .child(div().flex_1().truncate().text_color(t.dim).child(chat ? chat.folder ?? "" : away ? "" : folder(p.cwd)))
       .when(Boolean(mc), el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(mc + "26").text_size(10.5).font_semibold().text_color(mc).child(machine ?? "this computer")))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().px(6).h(18).gap(4).items_center().rounded(5)
         .bg(t.accent + "26").text_size(10.5).font_semibold().text_color(t.accent).cursor_pointer().hover(s => s.bg(t.accent + "40"))
@@ -103,6 +125,6 @@ export default class Pane extends View {
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
         .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
-        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
+        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane }))));
   }
 }

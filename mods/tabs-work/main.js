@@ -1,6 +1,28 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, agents, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, appHome, readTextFile } from "herdr";
+import { spaces, panes, agents, terminals, machines, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, appHome, readTextFile } from "herdr";
+
+// Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
+function paneMachine(p) {
+  const info = p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`);
+  if (info) return info.machine ?? null;
+  const t = p.terminal && terminals().find((x) => x.address === p.terminal);
+  const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
+  if (host && machines().some((m) => m.name === host)) return host;
+  return p.pane.includes("/") ? p.pane.split("/")[0] : null;
+}
+
+// The host of `ssh [options] host [command]`; the launcher's own wrapper passes it as $1.
+function sshHost(argv) {
+  if (!argv?.length) return null;
+  let i = argv[0] === "ssh" || argv[0]?.endsWith("/ssh") ? 1 : 0;
+  if (!i && argv[0]?.startsWith("-")) return null;
+  for (; i < argv.length; i++) {
+    if (/^-[BbcDEeFIiJLlmOoPpQRSWw]$/.test(argv[i])) i++;
+    else if (!argv[i].startsWith("-")) return argv[i].split("@").pop() || null;
+  }
+  return null;
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -206,8 +228,8 @@ export default class Tabs extends View {
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14)).child(label);
     };
-    const chatInfo = focused()?.pane ? shared(`herdr-chat:info:${focused().pane}`) : null;
-    const machine = chatInfo ? chatInfo.machine ?? null : space?.machine;
+    const fp = focused()?.pane && panes().find((p) => p.pane === focused().pane);
+    const machine = fp ? paneMachine(fp) : space?.machine ?? null;
     const mc = (shared("machine.colors") ?? {})[machine ?? "local"];
     if (space) this.syncBorder(mc);
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(mc ? 2 : 1).border_color(mc ?? t.border)
