@@ -186,7 +186,7 @@ export default class Spaces extends View {
 
   agentMap(sp) {
     const map = new Map();
-    const keys = new Set((this.hlist ?? []).map((h) => h.key));
+    const keys = new Set((this.hlist ?? []).filter((h) => !this.ownSpace?.has(h.key)).map((h) => h.key));
     for (const a of [...agents(), ...chatAgents(sp, this.handoffs, keys)]) {
       if (!map.has(a.space)) map.set(a.space, []);
       map.get(a.space).push(a);
@@ -318,7 +318,10 @@ export default class Spaces extends View {
     const orphans = [];
     const roots = new Map();
     for (const h of this.hlist) {
-      const up = this.handoffs.parent(h, ps);
+      if (this.ownSpace?.has(h.key)) continue;
+      let up = this.handoffs.parent(h, ps);
+      // A standalone handoff in its own space is drawn as a chat there, so what it sent goes under that chat.
+      if (up?.handoff && this.ownSpace?.has(up.handoff.key)) up = { pane: this.handoffs.paneOf(up.handoff, ps) };
       const at = up?.handoff ? `h:${up.handoff.machine ?? ""}/${up.handoff.key}` : up?.pane && shown.has(up.pane) ? `p:${up.pane}` : null;
       const m = h.machine ?? null;
       if (this.sort === "machine" && (!at || this.handoffs.machineOf(String(h.from ?? "").split("/")[0]) !== m)) {
@@ -571,9 +574,26 @@ export default class Spaces extends View {
     setShared("space.companions", map);
   }
 
-  // Each companion right after its space (and that space's worktrees), counted under the space's machine.
+  // Spaces opened for another space: Mac companions, and standalone handoffs' spaces under the sender's.
+  childSpaces() {
+    const out = new Map(Object.entries(shared("space.companions") ?? {}).map(([id, up]) => [id, { up, kind: "companion" }]));
+    this.ownSpace = new Set();
+    const ps = panes(), sp = spaces();
+    const spaceOf = (pane) => { const tab = pane && ps.find((p) => p.pane === pane)?.tab; return tab ? sp.find((s) => (s.tabs ?? []).some((x) => x.id === tab))?.id : null; };
+    for (const h of this.hlist ?? []) {
+      if (h.kind !== "standalone") continue;
+      const id = spaceOf(this.handoffs.paneOf(h, ps));
+      const up = spaceOf(this.handoffs.parent(h, ps)?.pane);
+      if (!id || id === up) continue;
+      this.ownSpace.add(h.key);
+      if (up) out.set(id, { up, kind: "handoff" });
+    }
+    return out;
+  }
+
+  // Each child space right after its space (and that space's worktrees), counted under the space's machine.
   withCompanions(rows) {
-    const map = shared("space.companions") ?? {};
+    const map = Object.fromEntries([...(this.kidSpaces ?? new Map())].map(([id, k]) => [id, k.up]));
     const kids = rows.filter((r) => map[r.w.id] && rows.some((p) => p.w.id === map[r.w.id]));
     if (!kids.length) return rows;
     const out = [];
@@ -585,7 +605,7 @@ export default class Spaces extends View {
       let main = r;
       for (let k = n; k >= 0 && rest[k].tree; k--) main = rest[k - 1] ?? main;
       const mine = kids.filter((c) => map[c.w.id] === main.w.id);
-      mine.forEach((c, j) => out.push({ ...c, tree: j === mine.length - 1 ? "└─" : "├─", companion: true, home: main.w.machine ?? null }));
+      mine.forEach((c, j) => out.push({ ...c, tree: j === mine.length - 1 ? "└─" : "├─", companion: this.kidSpaces.get(c.w.id).kind, home: main.w.machine ?? null }));
     });
     return out;
   }
@@ -956,7 +976,9 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(22).child(companion === "handoff"
+            ? div().w(13).flex_none().text_size(14).font_bold().text_color(kindColor({ kind: "standalone" })).child("⤷")
+            : svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(22).flex_none().rounded(6).bg(fill).items_center().justify_center().text_size(12).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
           .child(div().id(`space-name-${w.id}`).flex_initial().min_w(SIDE_MIN).truncate().text_size(14).font_medium().text_color(t.foreground)
             .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
@@ -1019,6 +1041,7 @@ export default class Spaces extends View {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    this.kidSpaces = this.childSpaces();
     this.agentsBySpace = this.agentMap(sp);
     this.htree = this.handoffTree();
     const list = this.grouped(t, collapsed);
