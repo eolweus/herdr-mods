@@ -10,6 +10,7 @@ const ACTIONS = [
 const BROWSER = ["b", "Browser", "A web browser (terminal-browser)"];
 const HISTORY = ["h", "History", "Search past chats on every machine"];
 const BROWSER_ARGV = ["/bin/zsh", "-lc", 'cd "$1" 2>/dev/null; exec herdr-browser here', "zsh"];
+const SSH_ARGV = ["/bin/zsh", "-lc", 'exec ssh -t "$1" "cd ${2:-~} 2>/dev/null; exec \\$SHELL -l"', "zsh"];
 
 const TITLES = { split: "What goes here?", tab: "New tab", space: "New space" };
 
@@ -22,7 +23,8 @@ export default class Launcher extends View {
     this.me = this.mode === "space" ? null : p.pane ?? this.focusedLauncher();
     this.direction = p.direction ?? "right";
     this.space = spaces().find((s) => s.id === focused()?.space);
-    this.machine = this.space?.machine ?? null;
+    this.spaceMachine = this.space?.machine ?? null;
+    this.machine = this.spaceMachine;
     this.home = this.machine ? null : home();
     this.source = this.mode === "tab" ? null : this.sourcePane();
     this.cwd = p.cwd ?? this.paneCwd(this.source) ?? this.spaceCwd() ?? this.space?.folder ?? null;
@@ -64,7 +66,7 @@ export default class Launcher extends View {
     });
   }
 
-  // A new space can go on any reachable machine; its folder starts at that machine's home.
+  // Anything can go on any reachable machine; its folder starts at that machine's home.
   nextMachine(cx) {
     const names = machines().filter((m) => m.layout !== "unavailable").map((m) => m.name);
     if (names.length < 2) return;
@@ -178,8 +180,24 @@ export default class Launcher extends View {
     return { cwd: this.cwd, machine: this.machine, key };
   }
 
+  // A pane runs on its space's machine, so a terminal elsewhere is an ssh session; there's no way back to this Mac.
+  terminalArgs() {
+    if (this.machine === this.spaceMachine) return null;
+    return { argv: [...SSH_ARGV, this.machine, this.cwd ? `'${this.cwd.replace(/'/g, "'\\''")}'` : ""] };
+  }
+
+  canTerminal() {
+    return this.mode === "space" || this.machine === this.spaceMachine || Boolean(this.machine);
+  }
+
   terminal(cx) {
     if (this.mode === "space") return this.newSpace(cx, false);
+    if (!this.canTerminal()) return;
+    const ssh = this.terminalArgs();
+    if (ssh) {
+      if (this.mode === "tab") return this.fillTab(ssh);
+      return this.replace((source) => run("pane.split", { pane: source, direction: this.direction, ...ssh }), () => this.fillTab(ssh));
+    }
     if (this.mode === "tab") return this.fillTab(null);
     this.replace((source) => this.cwd
       ? run("terminal.open", { folder: this.cwd, place: this.direction })
@@ -226,7 +244,7 @@ export default class Launcher extends View {
     else if (k === "f") this.pickFolder();
     else if (k === "b" && this.canBrowse()) this.browser();
     else if (k === "h") this.history(cx);
-    else if (k === "m" && this.mode === "space") this.nextMachine(cx);
+    else if (k === "m") this.nextMachine(cx);
     else if (k === "q") this.dismiss();
     cx.notify();
   }
@@ -242,7 +260,7 @@ export default class Launcher extends View {
 
   // herdr-browser and the bridge only exist on this Mac.
   canBrowse() {
-    return this.mode !== "space" && !this.machine;
+    return this.mode !== "space" && !this.machine && !this.spaceMachine;
   }
 
   render() {
@@ -251,9 +269,11 @@ export default class Launcher extends View {
     const badge = (k) => div().w(26).h(26).flex_none().flex().items_center().justify_center().rounded(7)
       .border_1().border_color(t.input).bg(t.raised).text_size(12.5).font_semibold().text_color(t.accent).child(k.toUpperCase());
     const others = machines().filter((m) => m.layout !== "unavailable").length > 1;
+    const machine = others ? [["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]] : [];
+    const terminal = this.terminalArgs() ? [["t", "Terminal", `A shell on ${this.machine} over ssh`]] : this.canTerminal() ? [ACTIONS[0]] : [];
     const actions = this.mode === "space"
-      ? [...ACTIONS, HISTORY, ...(others ? [["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]] : [])]
-      : [...ACTIONS, ...(this.canBrowse() ? [BROWSER] : []), HISTORY];
+      ? [...ACTIONS, HISTORY, ...machine]
+      : [...terminal, ...ACTIONS.slice(1), ...(this.canBrowse() ? [BROWSER] : []), HISTORY, ...machine];
     const menu = v_flex().gap(4).w(340).children(actions.map(([k, label, hint]) => {
       return h_flex().id(`launch-${k}`).gap(14).px(12).py(9).items_center().rounded(10)
         .cursor_pointer().hover((s) => s.bg(t.hover))
