@@ -1,5 +1,5 @@
 // The space and section right-click menus, plus the section name prompt.
-// props { tab: "space" | "section", target: { id } } for a menu,
+// props { tab: "space" | "section", target: { id } } or { tab: "agent", target: { pane } | { chat } } for a menu,
 // props { mode: "name", section?, space?, value? } for the prompt.
 // Sections live in shared "space.sections": [{ id, name, spaces: [space ids] }].
 
@@ -43,6 +43,46 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
+const READER = "~/dotfiles/bin/herdr-ref";
+const tilde = (f) => (f ?? "").replace(/^\/(Users|home)\/[^/]+/, "~");
+const spaceOf = (pane) => {
+  const tab = panes().find((x) => x.pane === pane)?.tab;
+  return spaces().find((s) => (s.tabs ?? []).some((t) => t.id === tab));
+};
+
+// What another chat runs to read a chat or terminal; null for other mod panes.
+function paneRef(x, space) {
+  const m = space?.machine ?? "mac";
+  if (x.mod === "herdr-chat") {
+    const c = shared(`herdr-chat:info:${x.pane}`);
+    if (!c?.key) return null;
+    const title = c.title ?? shared(`herdr-chat:pane:${x.pane}`)?.title ?? "untitled";
+    return { what: `chat "${title}" (${m} · ${c.folder ?? "?"})`, cmd: `${READER} chat ${m}:${c.key}` };
+  }
+  if (!x.terminal) return null;
+  const name = x.name || x.title || x.program?.name || "terminal";
+  return { what: `terminal "${name}" (${m} · ${tilde(x.cwd)})`, cmd: `${READER} term ${m}/${x.terminal.split("/").pop()}` };
+}
+
+function copyRef(cx, p) {
+  if (p.tab === "agent") {
+    const c = p.target.chat;
+    const x = !c && panes().find((y) => y.pane === p.target.pane);
+    const m = c?.machine ?? "mac";
+    const r = c ? { what: `chat "${c.title ?? "untitled"}" (${m} · ${tilde(c.folder) || "?"})`, cmd: `${READER} chat ${m}:${c.key}` } : x && paneRef(x, spaceOf(x.pane));
+    if (r) cx.write_to_clipboard(`Herdr ${r.what}. Read it with: ${r.cmd}`);
+    return;
+  }
+  const space = spaces().find((s) => s.id === p.target.id);
+  if (!space) return;
+  const tabs = new Map((space.tabs ?? []).map((t) => [t.id, t.name]));
+  const refs = panes().filter((x) => tabs.has(x.tab)).map((x) => ({ r: paneRef(x, space), tab: tabs.get(x.tab) })).filter((e) => e.r);
+  cx.write_to_clipboard([
+    `Herdr space "${space.name}" (${space.machine ?? "mac"} · ${tilde(place(space)) || "?"}). Read what's in it with:`,
+    ...refs.map(({ r, tab }) => `- ${r.what}, tab "${tab}": ${r.cmd}`),
+  ].join("\n"));
+}
+
 const nameIt = (p) => openOverlay({ mod: "space-sections", kind: "dialog", width: 380, height: 200, props: { mode: "name", ...p } });
 
 // An item is [label, icon, action]; a null is a divider.
@@ -52,6 +92,9 @@ function items(p, git) {
   if (p?.tab === "panel") return [
     ["New section…", "folder-plus", () => nameIt({})],
     ["New space", "plus", () => run("space.new")],
+  ];
+  if (p?.tab === "agent") return [
+    ["Copy reference", "files", (cx) => copyRef(cx, p)],
   ];
   if (p?.tab === "section") {
     const s = list.find((x) => x.id === id);
@@ -67,6 +110,7 @@ function items(p, git) {
   const mine = list.find((s) => s.spaces.includes(id));
   return [
     ["Rename", "square-pen", () => run("space.rename", { id })],
+    ["Copy reference", "files", (cx) => copyRef(cx, p)],
     ...(git ? [
       ["New worktree", "git-branch", () => openOverlay({ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: id, action: "new" } })],
       ["Open worktree", "git-branch", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: id, action: "open" } })],
@@ -115,10 +159,10 @@ export default class SpaceSections extends View {
     else create(name, p.space);
   }
 
-  choose(it) {
+  choose(it, cx) {
     if (!it) return;
+    it[2](cx);
     closeOverlay(props()?.overlay);
-    it[2]();
   }
 
   renderName(t) {
@@ -148,7 +192,7 @@ export default class SpaceSections extends View {
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % live.length;
         else if (e.key === "up") this.at = (this.at + live.length - 1) % live.length;
-        else if (e.key === "enter") this.choose(live[this.at]);
+        else if (e.key === "enter") this.choose(live[this.at], cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();
@@ -158,7 +202,7 @@ export default class SpaceSections extends View {
         : h_flex().id(`mi-${i}`).h(31).flex_none().px(8).gap(9).rounded(7).items_center().text_color(t.foreground)
           .when(live.indexOf(it) === this.at, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
-          .on_click(() => this.choose(it))
+          .on_click((_e, cx) => this.choose(it, cx))
           .child(svg(`mods/workspace-chrome/${it[1]}.svg`).size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).truncate().child(it[0]))));
   }
