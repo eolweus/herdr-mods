@@ -3,7 +3,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand, notify } from "herdr";
-import { Handoffs, HANDOFF, kindColor, isHandoffKey, closing, markDone } from "./handoffs.js";
+import { Handoffs, HANDOFF, kindColor, closing, markDone } from "./handoffs.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -114,10 +114,11 @@ export const chatProgram = (backend) => backend === "agy"
   : claudeProgram();
 
 // herdr-chat panes are mods, not terminals, so Herdr doesn't count them; each publishes its status.
-function chatAgents(sp) {
+// A handoff's chat is drawn as its handoff row; once the handoff is gone from the list, as a plain chat.
+function chatAgents(sp, handoffKeys) {
   const where = new Map();
   for (const w of sp) for (const tb of w.tabs ?? []) where.set(tb.id, { space: w.id, tab: tb });
-  return panes().filter((p) => p.mod === "herdr-chat" && where.has(p.tab) && !isHandoffKey(shared(`herdr-chat:info:${p.pane}`)?.key)).map((p) => {
+  return panes().filter((p) => p.mod === "herdr-chat" && where.has(p.tab) && !handoffKeys.has(shared(`herdr-chat:info:${p.pane}`)?.key)).map((p) => {
     const c = shared(`herdr-chat:pane:${p.pane}`) ?? {};
     const { space, tab } = where.get(p.tab);
     return {
@@ -185,7 +186,8 @@ export default class Spaces extends View {
 
   agentMap(sp) {
     const map = new Map();
-    for (const a of [...agents(), ...chatAgents(sp)]) {
+    const keys = new Set((this.hlist ?? []).map((h) => h.key));
+    for (const a of [...agents(), ...chatAgents(sp, keys)]) {
       if (!map.has(a.space)) map.set(a.space, []);
       map.get(a.space).push(a);
     }
