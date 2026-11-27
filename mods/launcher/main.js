@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, exec, focused, home, machines, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
+import { checking, closeOverlay, exec, focused, hc, home, machines, nextCommand, notify, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
 
 const ACTIONS = [
   ["t", "Terminal", "A shell in this folder"],
@@ -180,19 +180,31 @@ export default class Launcher extends View {
     return { cwd: this.cwd, machine: this.machine, key };
   }
 
-  // A pane runs on its space's machine, so a terminal elsewhere is an ssh session; there's no way back to this Mac.
+  // A pane runs on its space's machine, so a terminal on another is an ssh session.
   terminalArgs() {
-    if (this.machine === this.spaceMachine) return null;
+    if (this.machine === this.spaceMachine || !this.machine) return null;
     return { argv: [...SSH_ARGV, this.machine, this.cwd ? `'${this.cwd.replace(/'/g, "'\\''")}'` : ""] };
   }
 
-  canTerminal() {
-    return this.mode === "space" || this.machine === this.spaceMachine || Boolean(this.machine);
+  // This Mac from another machine's space: a terminal's pane must stay on its machine, so it floats over the tab instead.
+  macPane(argv) {
+    const me = this.pane();
+    if (!me) return;
+    hc(["run", "--bg", "--json", "--no-parent", "--no-notify", ...(this.cwd ? ["--cwd", this.cwd] : []), "--", ...argv]).then((r) => {
+      const t = JSON.parse(r.stdout || "{}").address;
+      if (!t) return notify({ title: "Couldn't start the terminal", body: r.stderr?.trim() || "hc run failed", level: "error" });
+      run("pane.close", { pane: me });
+      run("terminal.peek", { terminal: t });
+    });
+  }
+
+  onMac() {
+    return !this.machine && Boolean(this.spaceMachine);
   }
 
   terminal(cx) {
     if (this.mode === "space") return this.newSpace(cx, false);
-    if (!this.canTerminal()) return;
+    if (this.onMac()) return this.macPane(["/bin/zsh", "-l"]);
     const ssh = this.terminalArgs();
     if (ssh) {
       if (this.mode === "tab") return this.fillTab(ssh);
@@ -219,6 +231,7 @@ export default class Launcher extends View {
   }
 
   browser() {
+    if (this.onMac()) return this.macPane([...BROWSER_ARGV, this.cwd ?? ""]);
     const split = { argv: [...BROWSER_ARGV, this.cwd ?? ""] };
     if (this.mode === "tab") return this.fillTab(split);
     this.replace((source) => run("pane.split", { pane: source, direction: this.direction, ...split }), () => this.fillTab(split));
@@ -260,7 +273,7 @@ export default class Launcher extends View {
 
   // herdr-browser and the bridge only exist on this Mac.
   canBrowse() {
-    return this.mode !== "space" && !this.machine && !this.spaceMachine;
+    return this.mode !== "space" && !this.machine;
   }
 
   render() {
@@ -270,10 +283,10 @@ export default class Launcher extends View {
       .border_1().border_color(t.input).bg(t.raised).text_size(12.5).font_semibold().text_color(t.accent).child(k.toUpperCase());
     const others = machines().filter((m) => m.layout !== "unavailable").length > 1;
     const machine = others ? [["m", "Machine", `On ${this.machine ?? "this computer"} · press to switch`]] : [];
-    const terminal = this.terminalArgs() ? [["t", "Terminal", `A shell on ${this.machine} over ssh`]] : this.canTerminal() ? [ACTIONS[0]] : [];
+    const terminal = [this.terminalArgs() ? ["t", "Terminal", `A shell on ${this.machine} over ssh`] : this.onMac() ? ["t", "Terminal", "A shell on this computer, floating over this space"] : ACTIONS[0]];
     const actions = this.mode === "space"
       ? [...ACTIONS, HISTORY, ...machine]
-      : [...terminal, ...ACTIONS.slice(1), ...(this.canBrowse() ? [BROWSER] : []), HISTORY, ...machine];
+      : [...terminal, ...ACTIONS.slice(1), ...(this.canBrowse() ? [this.onMac() ? ["b", "Browser", "terminal-browser on this computer, floating over this space"] : BROWSER] : []), HISTORY, ...machine];
     const menu = v_flex().gap(4).w(340).children(actions.map(([k, label, hint]) => {
       return h_flex().id(`launch-${k}`).gap(14).px(12).py(9).items_center().rounded(10)
         .cursor_pointer().hover((s) => s.bg(t.hover))
