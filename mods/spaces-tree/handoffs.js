@@ -1,6 +1,6 @@
 // Board handoffs running in each machine's herdr-chat engine, and the pane or handoff that sent each.
 
-import { appHome, exec, home, machines, notify, panes, readTextFile, setShared, shared } from "herdr";
+import { appHome, exec, home, machines, notify, panes, readTextFile, setShared, shared, spaces } from "herdr";
 
 export const HANDOFF = "#a970ff";
 // One-off handoffs are purple, orchestrated ones teal, and standalone ones (the person's own) neutral.
@@ -12,7 +12,8 @@ const KEEP_MS = 30000;
 // A close waits for the running turn, then for the board to sync; past this it's given up on.
 const CLOSING_MS = 30 * 60000;
 
-const chatKey = (pane) => shared(`herdr-chat:info:${pane}`)?.key ?? null;
+// herdr-chat names a tab after its first line, cut to 40 characters.
+const tabTitle = (s) => { const n = (s ?? "").split("\n")[0].trim(); return n.length > 40 ? `${n.slice(0, 39)}…` : n; };
 export const isHandoffKey = (key) => typeof key === "string" && key.startsWith("board:");
 
 // Handoff ids someone marked done, until their session is gone; the herdr-chat mod writes here too.
@@ -111,7 +112,7 @@ export class Handoffs {
         const up = this.list().find((x) => x.key === key && x.machine === machine);
         return up ? { handoff: up } : null;
       }
-      const p = ps.find((x) => x.mod === "herdr-chat" && chatKey(x.pane) === key);
+      const p = ps.find((x) => x.mod === "herdr-chat" && this.keyOf(x) === key);
       return p ? { pane: p.pane } : null;
     }
     if (where.startsWith("term:")) {
@@ -123,9 +124,17 @@ export class Handoffs {
     return p ? { pane: p.pane } : null;
   }
 
+  // A chat not focused since launch doesn't know its pane id, so publishes no key; its tab still has the handoff's title.
+  keyOf(p) {
+    const key = shared(`herdr-chat:info:${p.pane}`)?.key;
+    if (key || p.mod !== "herdr-chat") return key ?? null;
+    const name = spaces().flatMap((s) => s.tabs ?? []).find((t) => t.id === p.tab)?.name;
+    return (name && this.list().find((h) => h.title && tabTitle(h.title) === name)?.key) ?? null;
+  }
+
   // The open chat pane showing a handoff, if any.
   paneOf(h, ps = panes()) {
-    return ps.find((x) => x.mod === "herdr-chat" && chatKey(x.pane) === h.key)?.pane ?? null;
+    return ps.find((x) => x.mod === "herdr-chat" && this.keyOf(x) === h.key)?.pane ?? null;
   }
 
   alert(list) {

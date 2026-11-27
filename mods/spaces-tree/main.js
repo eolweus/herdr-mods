@@ -115,10 +115,10 @@ export const chatProgram = (backend) => backend === "agy"
 
 // herdr-chat panes are mods, not terminals, so Herdr doesn't count them; each publishes its status.
 // A handoff's chat is drawn as its handoff row; once the handoff is gone from the list, as a plain chat.
-function chatAgents(sp, handoffKeys) {
+function chatAgents(sp, handoffs, keys) {
   const where = new Map();
   for (const w of sp) for (const tb of w.tabs ?? []) where.set(tb.id, { space: w.id, tab: tb });
-  return panes().filter((p) => p.mod === "herdr-chat" && where.has(p.tab) && !handoffKeys.has(shared(`herdr-chat:info:${p.pane}`)?.key)).map((p) => {
+  return panes().filter((p) => p.mod === "herdr-chat" && where.has(p.tab) && !keys.has(handoffs.keyOf(p))).map((p) => {
     const c = shared(`herdr-chat:pane:${p.pane}`) ?? {};
     const { space, tab } = where.get(p.tab);
     return {
@@ -187,7 +187,7 @@ export default class Spaces extends View {
   agentMap(sp) {
     const map = new Map();
     const keys = new Set((this.hlist ?? []).map((h) => h.key));
-    for (const a of [...agents(), ...chatAgents(sp, keys)]) {
+    for (const a of [...agents(), ...chatAgents(sp, this.handoffs, keys)]) {
       if (!map.has(a.space)) map.set(a.space, []);
       map.get(a.space).push(a);
     }
