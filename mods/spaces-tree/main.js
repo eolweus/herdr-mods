@@ -3,7 +3,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand, notify } from "herdr";
-import { Handoffs, HANDOFF, kindColor, closing, markDone } from "./handoffs.js";
+import { Handoffs, HANDOFF, kindColor, closing, markDone, openInOwnSpace } from "./handoffs.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -179,6 +179,7 @@ export default class Spaces extends View {
         const c = await nextCommand();
         if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1);
         if (c === "companion") this.companion();
+        if (c === "handoff") { const h = shared("handoffs.open"); setShared("handoffs.open", null); if (h) this.openHandoff(h, null); }
         cx.notify();
       }
     });
@@ -347,6 +348,7 @@ export default class Spaces extends View {
     showWork();
     const open = this.handoffs.paneOf(h);
     if (open) return run("pane.focus", { pane: open });
+    if (h.kind === "standalone") return void openInOwnSpace(h, { key: h.key, machine: h.machine, cwd: h.cwd });
     const tab = from && panes().find((p) => p.pane === from)?.tab;
     const space = tab && spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id;
     run("tab.new", { mod: "herdr-chat", props: { key: h.key, machine: h.machine, cwd: h.cwd }, ...(space ? { space } : {}) });

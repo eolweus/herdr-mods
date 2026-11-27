@@ -29,6 +29,16 @@ export async function markDone(h) {
   notify({ title: "Couldn't close the handoff", body: (r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
 }
 
+// A standalone handoff is the person's own work, so its chat gets a space of its own.
+export async function openInOwnSpace(h, props) {
+  const doIt = (cmd, args) => exec("/bin/zsh", ["-lc", 'exec herdr-app do "$1" "$2"', "zsh", cmd, JSON.stringify(args)]);
+  const r = await doIt("space.new", { name: h.title || h.name || h.id, folder: h.cwd ?? undefined, machine: h.machine ?? "", focus: true });
+  const made = JSON.parse(r.stdout || "{}");
+  if (!made.space) return notify({ title: "Couldn't make a space for the handoff", body: (r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
+  await doIt("tab.new", { space: made.space, mod: "herdr-chat", props, focus: true });
+  await doIt("tab.close", { id: made.tab, confirmed: true });
+}
+
 export class Handoffs {
   constructor() {
     this.byMachine = new Map(); // machine (null: here) -> { list, at }
