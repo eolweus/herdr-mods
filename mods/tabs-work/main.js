@@ -24,6 +24,16 @@ function sshHost(argv) {
   return null;
 }
 
+function liveFocusColor(n) {
+  if (!n || typeof n !== "object") return undefined;
+  if (n.focus && typeof n.focus === "object" && "color" in n.focus) return n.focus.color;
+  for (const v of Object.values(n)) {
+    const c = liveFocusColor(v);
+    if (c !== undefined) return c;
+  }
+  return undefined;
+}
+
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -115,9 +125,10 @@ export default class Tabs extends View {
 
   // The focused pane's border takes its machine's color. layout.set saves the layout file,
   // so it's put back to "accent" on uncolored machines and the file only differs while one is shown.
+  // Other windows (herdr-peek) share the file, so only the active one writes, and it checks the live color, not its last write.
   async syncBorder(color) {
     const want = color ?? "accent";
-    if (this.border === want || this.borderBusy) return;
+    if (!window()?.active || this.borderBusy || (liveFocusColor(layout()) ?? this.border) === want) return;
     this.borderBusy = true;
     try {
       const tree = JSON.parse((await readTextFile(`${appHome()}/layouts/${shared("layout")}.json`)) ?? "null");
