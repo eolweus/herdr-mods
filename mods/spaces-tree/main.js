@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { agents, spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand } from "herdr";
+import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand } from "herdr";
 import { Handoffs, HANDOFF, kindColor, isHandoffKey, closing, markDone } from "./handoffs.js";
 
 function find(node, id) {
@@ -72,6 +72,28 @@ const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b
 // machine-colors.json maps a machine name ("local" for this computer) to a MARK name or a hex color;
 // it's shared as hex under "machine.colors" for the other mods.
 export const machineColor = (m) => (shared("machine.colors") ?? {})[m ?? "local"] ?? null;
+
+// Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
+export function paneMachine(p) {
+  const info = p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`);
+  if (info) return info.machine ?? null;
+  const t = p.terminal && terminals().find((x) => x.address === p.terminal);
+  const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
+  if (host && machines().some((m) => m.name === host)) return host;
+  return p.pane.includes("/") ? p.pane.split("/")[0] : null;
+}
+
+// The host of `ssh [options] host [command]`; the launcher's own wrapper passes it as $1.
+function sshHost(argv) {
+  if (!argv?.length) return null;
+  let i = argv[0] === "ssh" || argv[0]?.endsWith("/ssh") ? 1 : 0;
+  if (!i && argv[0]?.startsWith("-")) return null;
+  for (; i < argv.length; i++) {
+    if (/^-[BbcDEeFIiJLlmOoPpQRSWw]$/.test(argv[i])) i++;
+    else if (!argv[i].startsWith("-")) return argv[i].split("@").pop() || null;
+  }
+  return null;
+}
 
 async function loadMachineColors() {
   let raw = {};
@@ -752,9 +774,30 @@ export default class Spaces extends View {
     return div().size(7).mx(2).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
   }
 
+  // One stacked segment per machine; this computer, when uncolored, shows as a plain one beside the others.
+  machineStrip(list, t) {
+    const colors = list.map((m) => machineColor(m));
+    if (!colors.some(Boolean)) return null;
+    return v_flex().absolute().left(1).top(9).bottom(9).w(3).gap(2)
+      .children(colors.map((c) => div().flex_1().rounded(2).bg(c ?? t.dim)));
+  }
+
+  spaceMachines(w) {
+    const tabs = new Set((w.tabs ?? []).map((tb) => tb.id));
+    const out = [w.machine ?? null];
+    for (const p of panes()) if (tabs.has(p.tab)) {
+      const m = paneMachine(p);
+      if (!out.includes(m)) out.push(m);
+    }
+    return out;
+  }
+
   agentRow(a, t, tree) {
+    const pane = panes().find((p) => p.pane === a.pane);
+    const strip = pane && this.machineStrip([paneMachine(pane)], t);
     const pic = a.program?.icon ? (a.program.tint ? svg(a.program.icon).size(13).flex_none().text_color(t.muted) : image(a.program.icon).w(13).h(13).flex_none()) : null;
-    return h_flex().id(`space-agent-${a.address}`).h(28).flex_none().pl(tree ? 52 : 36).pr(8).gap(8).items_center().rounded(7)
+    return h_flex().id(`space-agent-${a.address}`).relative().h(28).flex_none().pl(tree ? 52 : 36).pr(8).gap(8).items_center().rounded(7)
+      .when(Boolean(strip) && !tree, (el) => el.child(strip))
       .text_size(12.5).text_color(a.focused ? t.foreground : t.muted)
       .when(a.focused, (el) => el.bg(t.hover))
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -816,10 +859,11 @@ export default class Spaces extends View {
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const mc = machineColor(w.machine);
+    const strip = this.machineStrip(this.spaceMachines(w), t);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .when(Boolean(mc) && !tree, el => el.child(div().absolute().left(1).top(9).bottom(9).w(3).rounded(2).bg(mc)))
+      .when(Boolean(strip) && !tree, el => el.child(strip))
       .px(8)
       .h(rowHeight({ tree }))
       .flex_none()
