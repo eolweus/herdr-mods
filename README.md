@@ -114,6 +114,10 @@ Some mods need other tools:
 
 <img src="mods/tabs-work/screenshot.png" width="600" alt="Tabs">
 
+### chrome-work
+
+`mods/chrome-work`. The sidebar's top row, with back and forward buttons through the spaces, tabs and pages (Artifacts, Machines…) you've been on. `chrome-work.back` and `chrome-work.forward` can be bound to keys.
+
 ### status-work
 
 `mods/status-work`. The status bar along the bottom, with the agents on each computer counted separately and chat panes counted as agents.
