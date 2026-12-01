@@ -45,7 +45,6 @@ function moveTo(space, section) {
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
-const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
@@ -804,19 +803,19 @@ export default class Spaces extends View {
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
+  // The repo and branch under a space's name, with how far it is ahead of or behind its remote.
+  gitLine(g, tree, name, t) {
     const raw = g.branch ?? "detached";
     const same = (a) => a.toLowerCase() === name.toLowerCase();
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
     const repo = tree || same(g.name) ? "" : g.name;
     const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
+    if (!where && !(g.ahead > 0) && !(g.behind > 0)) return null;
     return h_flex()
-      .flex_auto()
-      .min_w(where ? SIDE_MIN : 0)
+      .min_w(0)
       .gap(5)
-      .justify_end()
       .items_center()
-      .text_size(11.5)
+      .text_size(12)
       .text_color(t.dim)
       .when(Boolean(where), (el) => el.child(div().min_w(0).truncate().child(where)))
       .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
@@ -927,12 +926,14 @@ export default class Spaces extends View {
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const mc = machineColor(w.machine);
     const strip = this.machineStrip(this.spaceMachines(w), t);
+    const label = solo ? this.agentLabel(solo) : w.name;
+    const sub = g ? this.gitLine(g, tree, label, t) : null;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .when(Boolean(strip) && !tree, el => el.child(strip))
       .px(8)
-      .h(rowHeight({ tree }))
+      .h(rowHeight({ tree }) + (sub ? 14 : 0))
       .flex_none()
       .justify_center()
       .rounded(8)
@@ -982,10 +983,11 @@ export default class Spaces extends View {
             ? div().w(13).flex_none().text_size(14).font_bold().text_color(kindColor({ kind: "standalone" })).child("⤷")
             : svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(22).flex_none().rounded(6).bg(fill).items_center().justify_center().text_size(12).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
-          .child(div().id(`space-name-${w.id}`).flex_initial().min_w(SIDE_MIN).truncate().text_size(14).font_medium().text_color(t.foreground)
-            .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
-            .child(solo ? this.agentLabel(solo) : w.name))
-          .child(g ? this.gitTail(g, tree, solo ? this.agentLabel(solo) : w.name, t) : div().flex_1())
+          .child(v_flex().flex_1().min_w(0).gap(1)
+            .child(div().id(`space-name-${w.id}`).min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground)
+              .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
+              .child(label))
+            .when(Boolean(sub), el => el.child(sub)))
           .when(this.sort === "project" && Boolean(w.machine), el => el.child(div().id(`space-machine-${w.id}`).flex_none().tooltip(`On ${w.machine}`)
             .child(svg("mods/workspace-chrome/server.svg").size(12).text_color(mc ?? t.dim))))
           .child(solo ? this.agentStatus(t, solo.status) : this.counts(w, mine, t)),
