@@ -114,6 +114,10 @@ Some mods need other tools:
 
 <img src="mods/tabs-work/screenshot.png" width="600" alt="Tabs">
 
+### status-work
+
+`mods/status-work`. The status bar along the bottom, with the agents on each computer counted separately and chat panes counted as agents.
+
 ### toast-work
 
 `mods/toast-work`. Notifications in the corner. Clicking one runs its action, such as opening the chat that finished, and leaves a full-page view to get there.
