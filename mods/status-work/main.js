@@ -29,7 +29,7 @@ export default class StatusWork extends View {
     const t = theme();
     const space = spaces().find((s) => s.active);
     const list = everyAgent();
-    const needs = list.filter((a) => a.status === "blocked").length;
+    const needs = list.filter((a) => a.status === "blocked" || a.status === "done").length;
     const colors = shared("machine.colors") ?? {};
     const names = [null, ...machines().map((m) => m.name).filter(Boolean)];
     const counts = names.map((m) => ({ m, n: list.filter((a) => a.machine === m).length })).filter((c) => c.n > 0 || c.m === null);
