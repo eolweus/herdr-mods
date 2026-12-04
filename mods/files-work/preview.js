@@ -92,12 +92,12 @@ export class Preview {
   }
 
   // Shows a docmark layer's highlights; `focus` is the highlight to go to.
-  mark({ layer, chat = null, focus = null }, cx) {
+  mark({ layer, chat = null, highlight = null }, cx) {
     if (this.layer?.file !== layer || this.layer.chat !== chat) {
-      this.layer?.release();
-      this.layer = new Layer(layer, chat, this.on, focus, cx);
+      this.layer = new Layer(layer, chat, this.on, highlight);
+      this.layer.poll(cx);
       if (this.markdown) this.rendered = true;
-    } else if (focus) this.layer.select(focus);
+    } else if (highlight) this.layer.select(highlight);
   }
 
   layerProps() {
@@ -118,7 +118,6 @@ export class Preview {
 
   release() {
     this.released = true;
-    this.layer?.release();
     this.scroll?.release();
     this.scroll = null;
     this.code?.release();

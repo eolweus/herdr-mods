@@ -3,7 +3,7 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { readTextFile } from "herdr";
 
 // A docmark layer: highlights an agent made in this file, kept in a JSON file the docmark MCP server
-// rewrites whole (see ~/projects/docmark/README.md). Read from the file's machine and polled while open.
+// rewrites whole (see ~/projects/docmark/README.md). Read from the file's machine; the viewer's tab polls it.
 const PALETTE = ["ansi3", "ansi4", "ansi2", "ansi5", "ansi6", "ansi1"];
 const FOLD = { ø: "o", æ: "ae", œ: "oe", ß: "ss", đ: "d", ł: "l", þ: "th", ð: "d" };
 const sig = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[øæœßđłþð]/g, (c) => FOLD[c]).replace(/[^\p{L}\p{N}]/gu, "");
@@ -44,7 +44,7 @@ export function splitBlocks(md) {
 }
 
 export class Layer {
-  constructor(file, chat, machine, focus, cx) {
+  constructor(file, chat, machine, focus) {
     this.file = file;
     this.chat = chat ?? null;
     this.machine = machine ?? null;
@@ -53,12 +53,6 @@ export class Layer {
     this.list = [];
     this.at = 0;
     this.raw = null;
-    this.task = cx.timer.every(1500, (cx) => this.poll(cx));
-    this.poll(cx);
-  }
-
-  release() {
-    this.task?.cancel();
   }
 
   async poll(cx) {

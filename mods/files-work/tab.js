@@ -9,7 +9,7 @@ const claimed = (globalThis[Symbol.for("files-work.panes")] ??= new Set());
 const same = (a, b) => a.path === b.path && (a.on ?? null) === (b.on ?? null);
 
 // Other mods open a file in a viewer by appending { path, machine, line, pane, at, id } to the shared "files-work:open";
-// with { layer, chat, focus } it also shows a docmark layer's highlights (chat's only, when given) and goes to `focus`.
+// with { layer, chat, highlight } it also shows a docmark layer's highlights (chat's only, when given) and goes to `highlight`.
 // a live viewer keeps its tabs under "files-work:files:<pane>", and the last one focused is "files-work:last".
 const QUEUE = "files-work:open";
 // herdr-chat takes { pane, kind: "quote" | "reveal", … } for its pane off "herdr-chat:docs" (herdr-chat mod/docmark.js).
@@ -30,15 +30,19 @@ export class FileTab {
     this.files = [];
     this.at = 0;
     this.done = new Set();
-    this.add({ path: p.path, on: p.machine ?? null, line: p.line ?? null, layer: p.layer, chat: p.chat, focus: p.focus });
+    this.add({ path: p.path, on: p.machine ?? null, line: p.line ?? null, layer: p.layer, chat: p.chat, highlight: p.highlight });
     // A mod pane isn't told its id; a new tab is focused, so the focused unclaimed files-work pane is this one.
     cx.timer.every(300, (cx) => {
       const cur = this.current();
       if (cur?.preview.pending || cur?.preview.layer?.pending) cx.notify();
       // Focusing the editor scrolls the selected line into view.
       if (cur?.preview.jump && cur.preview.code) { cur.preview.jump = false; cur.preview.code.focus(); }
+      if (Date.now() - (this.polled ?? 0) > 1500) {
+        this.polled = Date.now();
+        for (const x of this.files) x.preview.layer?.poll(cx);
+      }
       if (this.pane && panes().some((x) => x.pane === this.pane)) return this.take(cx);
-      const f = panes().find((x) => x.focused && x.mod === "files-work" && !claimed.has(x.pane));
+      const f = panes().find((x) => x.focused && x.mod === "files-work" && !claimed.has(x.pane)) ?? this.reloaded();
       if (!f) return;
       claimed.add((this.pane = f.pane));
       // A reload starts from props; the tabs it had are kept under its pane.
@@ -66,18 +70,31 @@ export class FileTab {
     return this.files[this.at] ?? null;
   }
 
+  // After a reload, a viewer that isn't focused can still know its pane: the one unclaimed viewer whose kept tabs hold the file it started with.
+  reloaded() {
+    const first = this.files[0];
+    if (!first) return null;
+    const mine = panes().filter((x) => x.mod === "files-work" && !claimed.has(x.pane) && (shared(`files-work:files:${x.pane}`)?.files ?? []).some((k) => same(k, first)));
+    return mine.length === 1 ? mine[0] : null;
+  }
+
   // Opens `f`, or goes to its tab when it's already open.
   add(f, show = true) {
     const file = { path: f.path, on: f.on ?? null, line: f.line ?? null, layer: f.layer ?? null, chat: f.chat ?? null };
-    const mark = file.layer ? { layer: file.layer, chat: file.chat, focus: f.focus ?? null } : null;
+    const mark = file.layer ? { layer: file.layer, chat: file.chat, highlight: f.highlight ?? null } : null;
     const i = this.files.findIndex((x) => same(x, file));
     if (i >= 0) {
       if (file.line && file.line !== this.files[i].line) {
         this.files[i].preview.release();
         this.files[i] = { ...file, preview: new Preview(file.path, file.on, this.cx, file.line, mark ?? this.files[i].preview.layerProps?.()) };
       } else if (mark) {
-        this.files[i].preview.mark(mark, this.cx);
-        Object.assign(this.files[i], { layer: file.layer, chat: file.chat });
+        if (show) this.at = i;
+        try {
+          this.files[i].preview.mark(mark, this.cx);
+          Object.assign(this.files[i], { layer: file.layer, chat: file.chat });
+        } catch (e) {
+          notify({ title: "Couldn't show the highlights", body: String(e?.message ?? e), level: "error" });
+        }
       }
       if (show) this.at = i;
       return this.wire(this.files[i].preview, f.anchor);
@@ -99,7 +116,7 @@ export class FileTab {
     if (!mine.length) return;
     for (const q of mine) {
       this.done.add(q.id);
-      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null, layer: q.layer, chat: q.chat, focus: q.focus, anchor: q.anchor });
+      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null, layer: q.layer, chat: q.chat, highlight: q.highlight, anchor: q.anchor });
     }
     setShared(QUEUE, (shared(QUEUE) ?? []).filter((q) => !this.done.has(q.id) && Date.now() - (q.at ?? 0) < 60000));
     this.saved();
