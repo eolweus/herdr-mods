@@ -125,6 +125,16 @@ export class Preview {
     exec("rm", ["-rf", this.dir]).catch(() => {});
   }
 
+  // Whether the file's modified time moved since the last look; the first look only records it.
+  async changed() {
+    const r = await exec("sh", ["-c", 'stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"', "sh", this.path], { on: this.on }).catch(() => null);
+    const m = r?.code === 0 ? r.stdout.trim() : null;
+    if (!m || m === this.mtime) return false;
+    const first = this.mtime === undefined;
+    this.mtime = m;
+    return !first;
+  }
+
   async loadText() {
     let text;
     try { text = await readTextFile(this.path, { on: this.on }); }
@@ -132,6 +142,7 @@ export class Preview {
     if (text === null) throw new Error("This file is no longer there");
     if (text.includes("\0")) { this.kind = "other"; return; }
     if (this.markdown) this.text = text;
+    this.code?.release();
     const t = theme(), ext = extOf(this.path) || "txt";
     this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
       value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,

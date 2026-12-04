@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { focused, nextCommand, notify, panes, pickFiles, run, setShared, shared, spaces, theme } from "herdr";
+import { focused, nextCommand, notify, panes, pickFiles, run, setShared, shared, spaces, theme, window } from "herdr";
 import { Preview } from "./preview.js";
 import { strip } from "./layer.js";
 
@@ -40,6 +40,7 @@ export class FileTab {
       if (Date.now() - (this.polled ?? 0) > 1500) {
         this.polled = Date.now();
         for (const x of this.files) x.preview.layer?.poll(cx);
+        if (cur && window()?.active !== false) this.refresh(cur, cx);
       }
       if (this.pane && panes().some((x) => x.pane === this.pane)) return this.take(cx);
       const f = panes().find((x) => x.focused && x.mod === "files-work" && !claimed.has(x.pane)) ?? this.reloaded();
@@ -102,6 +103,32 @@ export class FileTab {
     this.files.push({ ...file, preview: new Preview(file.path, file.on, this.cx, file.line, mark) });
     if (show) this.at = this.files.length - 1;
     this.wire(this.files.at(-1).preview, f.anchor);
+  }
+
+  // The shown file reloads when it changes on disk. Text reloads in place; images and PDFs get a fresh preview,
+  // as image() caches by path, and a PDF goes back to where it was scrolled.
+  async refresh(f, cx, force = false) {
+    if (this.checking) return;
+    this.checking = true;
+    try {
+      const p = f.preview;
+      if (!(await p.changed()) && !force || p !== f.preview) return;
+      if (p.kind === "text" || p.kind === "other") {
+        p.kind = "text";
+        await p.loadText().catch((e) => { p.error = String(e?.message ?? e); });
+        return cx.notify();
+      }
+      const next = new Preview(f.path, f.on, this.cx, f.line, p.layerProps?.());
+      next.zoom = p.zoom;
+      next.mtime = p.mtime;
+      if (p.kind === "pdf" && p.scroll) next.pending = { y: p.scroll.offset().y + p.scroll.viewport_size().height / 3, tries: 40 };
+      this.wire(next);
+      f.preview = next;
+      p.release();
+      cx.notify();
+    } finally {
+      this.checking = false;
+    }
   }
 
   // A link in a Markdown preview opens its file as another tab here.
@@ -307,6 +334,7 @@ export class FileTab {
             (_e, cx) => { p.layer.toggleOrder(); cx.notify(); })))
         .when(p.markdown && Boolean(p.code), (el) => el.child(button("source", p.rendered ? "Source" : "Reader",
           p.rendered ? "Show the Markdown source" : "Show it rendered", (_e, cx) => { p.rendered = !p.rendered; cx.notify(); })))
+        .child(button("reload", "Reload", "Read the file again (it also reloads by itself when it changes)", (_e, cx) => this.refresh(f, cx, true)))
         .child(button("outside", "Open", "Open in its default app", () => p.openOutside().catch((e) => notify({ title: "Couldn't open the file", body: String(e?.message ?? e), level: "error" }))))
         .child(button("nvim", "nvim", this.files.length > 1 ? "Open this file in nvim beside the viewer" : "Replace this tab with nvim", () => this.nvim())))
       .when(Boolean(p.layer?.current()), (el) => {
