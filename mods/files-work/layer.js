@@ -140,7 +140,7 @@ export class Layer {
 }
 
 // The current highlight's number, label and note, under the viewer's header.
-export function strip(layer, t, onClick) {
+export function strip(layer, t, onClick, actions = []) {
   const h = layer.current();
   if (!h) return null;
   const quote = h.quote.replace(/\s+/g, " ").trim();
@@ -151,7 +151,8 @@ export function strip(layer, t, onClick) {
       .child(h_flex().gap(6).items_center().text_size(12.5)
         .when(Boolean(h.kind), (el) => el.child(div().flex_none().text_size(11).px(5).rounded(4).bg(tint(t, h, "33")).text_color(t.foreground).child(h.kind)))
         .child(div().flex_1().min_w(0).text_color(t.foreground).child(h.note ?? "")))
-      .child(div().text_size(11.5).text_color(t.dim).truncate().child(`“${quote.length > 160 ? quote.slice(0, 159) + "…" : quote}”${h.approx ? " · placed approximately" : ""}${h.stale ? " · no longer in the file" : ""}`)));
+      .child(div().text_size(11.5).text_color(t.dim).truncate().child(`“${quote.length > 160 ? quote.slice(0, 159) + "…" : quote}”${h.approx ? " · placed approximately" : ""}${h.stale ? " · no longer in the file" : ""}`)))
+    .child(h_flex().flex_none().gap(4).children(actions));
 }
 
 export function badge(h, t, on) {
@@ -160,7 +161,7 @@ export function badge(h, t, on) {
 }
 
 // Rendered Markdown as one TextView per block, with highlights painted and notes after the block they end in.
-export function markdownBody(id, text, layer, t, scroll, select) {
+export function markdownBody(id, text, layer, t, scroll, select, onSelect) {
   layer.check(text);
   const blocks = (layer.blocksFor === text ? layer.blocks : (layer.blocks = splitBlocks(text), layer.blocksFor = text, layer.blocks));
   const cur = layer.current();
@@ -172,7 +173,8 @@ export function markdownBody(id, text, layer, t, scroll, select) {
     layer.childOf[i] = children.length;
     for (const h of mine) if (h.start >= b.start) h.block = i;
     const view = mine.reduce((el, h) => el.highlight_range(Math.max(h.start, b.start) - b.start, Math.min(h.end, b.end) - b.start, tint(t, h, h === cur ? "88" : "3a")),
-      TextView.markdown(`${id}:${i}:${b.start}`, text.slice(b.start, b.end)).selectable(true).text_size(14).w_full());
+      TextView.markdown(`${id}:${i}:${b.start}`, text.slice(b.start, b.end)).selectable(true).text_size(14).w_full()
+        .on_selection_change((sel, cx) => onSelect(sel, b.start, cx)));
     children.push(div().w_full().max_w(760).pb(12).child(view));
     const notes = mine.filter((h) => h.end <= b.end && h.note);
     if (notes.length) children.push(v_flex().w_full().max_w(760).pb(12).gap(4).children(notes.map((h) =>

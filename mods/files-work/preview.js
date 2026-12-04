@@ -64,9 +64,16 @@ export class Preview {
     return this.layer ? { layer: this.layer.file, chat: this.layer.chat } : null;
   }
 
+  // A highlight picked in the page (a box or a note); the tab shows it in the chat too.
   select(id, cx) {
     this.layer?.select(id);
+    this.onPick?.(id, cx);
     cx.notify();
+  }
+
+  // A settled text selection in rendered Markdown, as source offsets into the file.
+  selected(sel, base, cx) {
+    this.onSelect?.(sel?.text ? { text: sel.text, start: sel.range ? base + sel.range.start : null, position: sel.position ?? null } : null, cx);
   }
 
   release() {
@@ -166,7 +173,7 @@ ls "$2"`;
     if (this.error) return note(this.error);
     if (this.kind === "text") {
       if (!this.code) return note("Loading file…");
-      if (this.rendered && this.text !== undefined && this.layer?.list.length) return markdownBody(`md:${this.path}`, this.text, this.layer, t, this.scroll, (id, cx) => this.select(id, cx));
+      if (this.rendered && this.text !== undefined && this.layer?.list.length) return markdownBody(`md:${this.path}`, this.text, this.layer, t, this.scroll, (id, cx) => this.select(id, cx), (sel, base, cx) => this.selected(sel, base, cx));
       const cur = this.layer?.current();
       if (this.layer?.jump && cur?.start != null && !this.rendered) {
         this.layer.jump = false;
@@ -174,7 +181,8 @@ ls "$2"`;
         this.jump = true;
       }
       if (this.rendered && this.text !== undefined) return v_flex().id("markdown").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(24).py(20)
-        .child(div().w_full().max_w(760).child(TextView.markdown(`md:${this.path}`, this.text).selectable(true).text_size(14).w_full()));
+        .child(div().w_full().max_w(760).child(TextView.markdown(`md:${this.path}`, this.text).selectable(true).text_size(14).w_full()
+          .on_selection_change((sel, cx) => this.selected(sel, 0, cx))));
       const font = settings();
       return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
     }

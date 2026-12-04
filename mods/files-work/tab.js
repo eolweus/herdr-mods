@@ -12,6 +12,8 @@ const same = (a, b) => a.path === b.path && (a.on ?? null) === (b.on ?? null);
 // with { layer, chat, focus } it also shows a docmark layer's highlights (chat's only, when given) and goes to `focus`.
 // a live viewer keeps its tabs under "files-work:files:<pane>", and the last one focused is "files-work:last".
 const QUEUE = "files-work:open";
+// herdr-chat takes { pane, kind: "quote" | "reveal", … } for its pane off "herdr-chat:docs" (herdr-chat mod/docmark.js).
+const DOCS = "herdr-chat:docs";
 
 // Sends a file to the viewer focused last; false when none is open.
 export function openInViewer(file) {
@@ -54,6 +56,8 @@ export class FileTab {
         if (!this.pane || focused()?.pane !== this.pane) continue;
         if (c === "nvim") this.nvim();
         else if (c === "next-ref" || c === "prev-ref") this.step(c === "next-ref" ? 1 : -1, this.cx);
+        else if (c === "quote-ref") this.quoteHighlight(this.current()?.preview, this.cx);
+        else if (c === "show-ref") this.revealHighlight(this.current()?.preview);
       }
     });
   }
@@ -101,6 +105,68 @@ export class FileTab {
     setShared(`files-work:files:${this.pane}`, { files: this.files.map(({ path, on, line, layer, chat }) => ({ path, on, line, layer, chat })), at: this.at });
     const name = this.current()?.path.split("/").pop();
     if (name && panes().find((x) => x.pane === this.pane)?.name !== name) run("pane.rename", { pane: this.pane, name });
+  }
+
+  // The chat a layer's highlights came from, else a chat in this tab.
+  chatPane(p) {
+    const all = panes(), info = (x) => x.mod === "herdr-chat" && shared(`herdr-chat:info:${x.pane}`);
+    const want = p?.layer?.chat;
+    const mine = want && all.find((x) => info(x)?.key === want);
+    if (mine) return mine.pane;
+    const tab = this.me()?.tab;
+    return all.find((x) => x.tab === tab && info(x))?.pane ?? null;
+  }
+
+  toChat(msg, p) {
+    const pane = this.chatPane(p);
+    if (!pane) return null;
+    const queue = (shared(DOCS) ?? []).filter((q) => Date.now() - (q.at ?? 0) < 60000);
+    setShared(DOCS, [...queue, { ...msg, pane, at: Date.now(), id: Math.random().toString(36).slice(2) }]);
+    return pane;
+  }
+
+  quote(text, where, cx) {
+    const f = this.current();
+    this.sel = null;
+    const pane = this.toChat({ kind: "quote", text, path: f.path, machine: f.on, ...where }, f.preview);
+    if (pane) run("pane.focus", { pane });
+    else notify({ title: "No chat to quote into", body: "Open a Claude chat in this tab first.", level: "info" });
+    cx.notify();
+  }
+
+  // Like a chat reply: a settled selection shows a bar; it outlives the selection briefly so it can be pressed.
+  selected(p, sel, cx) {
+    if (sel?.position && this.chatPane(p)) {
+      const line = sel.start != null && p.text !== undefined ? p.text.slice(0, sel.start).split("\n").length : null;
+      this.sel = { text: sel.text, line, x: sel.position.x - (this.origin?.x ?? 0), y: sel.position.y - (this.origin?.y ?? 0) };
+    } else if (this.sel && !this.sel.pressed) {
+      const s = this.sel;
+      return cx.timer.after(350, (cx) => { if (this.sel === s && !s.pressed) { this.sel = null; cx.notify(); } });
+    } else return;
+    cx.notify();
+  }
+
+  selectionBar(t) {
+    const s = this.sel;
+    const left = Math.max(8, Math.min(s.x - 60, (this.width ?? 400) - 160));
+    return h_flex().id("doc-selection-bar").absolute().left(left).top(s.y + 10).p(3).gap(2).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => { s.pressed = true; cx.stop_propagation(); })
+      .on_mouse_down_out((_e, cx) => { if (this.sel === s && s.pressed) { this.sel = null; cx.notify(); } })
+      .child(div().id("doc-sel-quote").px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
+        .hover((st) => st.bg(t.hover)).tooltip("Quote this in the chat's next message, with a reply of its own")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.quote(s.text, { line: s.line }, cx); }).child("Quote in chat"));
+  }
+
+  quoteHighlight(p, cx) {
+    const h = p?.layer?.current();
+    if (!h) return;
+    const line = h.start != null && p.text !== undefined ? p.text.slice(0, h.start).split("\n").length : null;
+    this.quote(h.quote, h.page ? { page: h.page } : { line }, cx);
+  }
+
+  revealHighlight(p) {
+    const h = p?.layer?.current();
+    if (h) this.toChat({ kind: "reveal", highlight: h.id }, p);
   }
 
   step(d, cx) {
@@ -191,10 +257,14 @@ export class FileTab {
     const t = theme(), f = this.current();
     if (!f) return div().size_full().bg(t.background);
     const p = f.preview;
+    p.onPick ??= (id) => this.toChat({ kind: "reveal", highlight: id }, p);
+    p.onSelect ??= (sel, cx) => this.selected(p, sel, cx);
     const name = f.path.split("/").pop(), dir = f.path.slice(0, -name.length - 1);
     const button = (id, label, tip, click) => h_flex().id(id).flex_none().h(24).px(8).items_center().rounded(6).border_1().border_color(t.border)
       .cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(click).child(label);
-    return v_flex().id("file-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+    return v_flex().id("file-tab").relative().size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
+      .on_size_change((size) => { this.width = size.width; })
       .child(this.tabs(t))
       .child(h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(svg("mods/files-work/file.svg").size(14).flex_none().text_color(t.muted))
@@ -215,8 +285,16 @@ export class FileTab {
           p.rendered ? "Show the Markdown source" : "Show it rendered", (_e, cx) => { p.rendered = !p.rendered; cx.notify(); })))
         .child(button("outside", "Open", "Open in its default app", () => p.openOutside().catch((e) => notify({ title: "Couldn't open the file", body: String(e?.message ?? e), level: "error" }))))
         .child(button("nvim", "nvim", this.files.length > 1 ? "Open this file in nvim beside the viewer" : "Replace this tab with nvim", () => this.nvim())))
-      .when(Boolean(p.layer?.current()), (el) => el.child(strip(p.layer, t, (_e, cx) => { p.layer.jump = true; cx.notify(); })))
-      .child(p.body(t));
+      .when(Boolean(p.layer?.current()), (el) => {
+        const h = p.layer.current(), chat = Boolean(this.chatPane(p));
+        const act = (id, label, tip, fn) => button(id, label, tip, (_e, cx) => { cx.stop_propagation(); fn(cx); });
+        return el.child(strip(p.layer, t, (_e, cx) => { p.layer.jump = true; this.revealHighlight(p); cx.notify(); }, chat ? [
+          act("ref-quote", "Quote", "Quote this passage in the chat's next message", (cx) => this.quoteHighlight(p, cx)),
+          act("ref-chat", "Show in chat", "Scroll the chat to the reply that made this highlight", () => this.revealHighlight(p)),
+        ] : []));
+      })
+      .child(p.body(t))
+      .when(Boolean(this.sel), (el) => el.child(this.selectionBar(t)));
   }
 
   close() {
