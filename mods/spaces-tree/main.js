@@ -841,11 +841,11 @@ export default class Spaces extends View {
   }
 
   // One stacked segment per machine; this computer, when uncolored, shows as a plain one beside the others.
-  machineStrip(list, t) {
+  machineStrip(list, t, h) {
     const colors = list.map((m) => machineColor(m));
     if (!colors.some(Boolean)) return null;
-    return v_flex().absolute().left(1).top(9).bottom(9).w(3).gap(2)
-      .children(colors.map((c) => div().flex_1().rounded(2).bg(c ?? t.dim)));
+    return v_flex().absolute().left(4).top(0).when(Boolean(h), (el) => el.h(h)).when(!h, (el) => el.bottom(0)).justify_center().gap(3)
+      .children(colors.map((c) => div().size(6).rounded(3).bg(c ?? t.dim)));
   }
 
   spaceMachines(w) {
@@ -877,13 +877,13 @@ export default class Spaces extends View {
   // A badge per agent state in the space (needs you, working, done, idle), then the fold chevron.
   badges(key, mine, t) {
     const n = (st) => mine.filter((a) => a.status === st).length;
-    const badge = (st, count, mark, color, tip) => div().id(`${key}-${st}`).flex_none().h(20).gap(5)
-      .text_color(color).text_size(11.5).font_semibold().flex().items_center().tooltip(`${count} ${tip}`)
+    const badge = (st, count, mark, color, tip) => div().id(`${key}-${st}`).flex_none().h(20).px(6).gap(4).rounded(10)
+      .bg(color + "22").text_color(color).text_size(11.5).font_semibold().flex().items_center().tooltip(`${count} ${tip}`)
       .child(mark).child(String(count));
     const dot = (color, hollow) => div().size(7).rounded(4).when(hollow, (el) => el.border(1.5).border_color(color)).when(!hollow, (el) => el.bg(color));
     const idle = t.idle ?? t.dim;
-    return h_flex().flex_none().gap(10).items_center()
-      .when(n("blocked") > 0, (el) => el.child(badge("blocked", n("blocked"), dot(t.blocked), t.blocked, "need you")))
+    return h_flex().flex_none().gap(4).items_center()
+      .when(n("blocked") > 0, (el) => el.child(badge("blocked", n("blocked"), div().child("!"), t.blocked, "need you")))
       .when(n("working") > 0, (el) => el.child(badge("working", n("working"), svg("mods/workspace-chrome/spinner.svg").size(10).spin(900), t.working, "working")))
       .when(n("done") > 0, (el) => el.child(badge("done", n("done"), dot(t.done), t.done, "done")))
       .when(n("idle") > 0, (el) => el.child(badge("idle", n("idle"), dot(idle, true), idle, "idle")));
@@ -922,14 +922,15 @@ export default class Spaces extends View {
     const solo = mine.length === 1 ? mine[0] : null;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const mc = machineColor(w.machine);
-    const strip = this.machineStrip(this.spaceMachines(w), t);
     const label = solo ? this.agentLabel(solo) : w.name;
     const sub = g ? this.gitLine(g, tree, label, t) : null;
+    // With a second line the dot lines up with the name, not the middle of the row.
+    const strip = this.machineStrip(this.spaceMachines(w), t, sub ? rowHeight({ tree }) : null);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .when(Boolean(strip) && !tree, el => el.child(strip))
-      .pl(tree ? 8 : 14)
+      .pl(tree ? 8 : 18)
       .pr(8)
       .h(rowHeight({ tree }) + (sub ? 14 : 0))
       .flex_none()
