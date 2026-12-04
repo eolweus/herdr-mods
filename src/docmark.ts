@@ -69,6 +69,7 @@ export async function highlight(doc: string, asks: Ask[], opts: { replace?: bool
   return {
     doc: path,
     layer: file,
+    chat,
     highlights: results.map((r) => "h" in r && r.h
       ? {
           id: r.h.id, n: r.h.n, cite: `[${r.h.n}](docmark:${r.h.id})`, ...(r.h.page ? { page: r.h.page } : { line: (r as any).line }),
@@ -83,7 +84,7 @@ export async function highlight(doc: string, asks: Ask[], opts: { replace?: bool
 export function list(doc: string, chat = who().chat) {
   const path = absolute(doc);
   const layer = load(path, docType(path));
-  return { doc: path, layer: layerPath(path), highlights: layer.highlights.filter((h) => h.chat === chat).map((h) => ({
+  return { doc: path, layer: layerPath(path), chat, highlights: layer.highlights.filter((h) => h.chat === chat).map((h) => ({
     id: h.id, n: h.n, cite: `[${h.n}](docmark:${h.id})`, snippet: clip(h.quote, 60), ...(h.note ? { note: clip(h.note, 100) } : {}), ...(h.page ? { page: h.page } : {}),
   })) };
 }
