@@ -3,7 +3,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, theme, window, props, run } from "herdr";
 import { Preview, pruneCache } from "./preview.js";
-import { FileTab } from "./tab.js";
+import { FileTab, openInViewer } from "./tab.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -245,6 +245,7 @@ export default class Files extends View {
   }
 
   openTab(path) {
+    if (openInViewer({ path: `${this.root}/${path}`, machine: this.on })) return;
     run("tab.new", { name: path.split("/").pop(), mod: "files-work", props: { path: `${this.root}/${path}`, machine: this.on } });
   }
 
