@@ -72,6 +72,12 @@ export class FileTab {
     return this.files[this.at] ?? null;
   }
 
+  // Focusing a pane shows its tab, so only panes in the tab on screen take focus.
+  focusIfShown(pane) {
+    const tab = panes().find((x) => x.pane === pane)?.tab;
+    if (tab && tab === focused()?.tab) run("pane.focus", { pane });
+  }
+
   // After a reload, a viewer that isn't focused can still know its pane: the one unclaimed viewer whose kept tabs hold the file it started with.
   reloaded() {
     const first = this.files[0];
@@ -148,7 +154,7 @@ export class FileTab {
     }
     setShared(QUEUE, (shared(QUEUE) ?? []).filter((q) => !this.done.has(q.id) && Date.now() - (q.at ?? 0) < 60000));
     this.saved();
-    if (mine.some((q) => q.focus !== false)) run("pane.focus", { pane: this.pane });
+    if (mine.some((q) => q.focus !== false)) this.focusIfShown(this.pane);
     cx.notify();
   }
 
@@ -181,7 +187,7 @@ export class FileTab {
     const f = this.current();
     this.sel = null;
     const pane = this.toChat({ kind: "quote", text, path: f.path, machine: f.on, ...where }, f.preview);
-    if (pane) run("pane.focus", { pane });
+    if (pane) this.focusIfShown(pane);
     else notify({ title: "No chat to quote into", body: "Open a Claude chat in this tab first.", level: "info" });
     cx.notify();
   }
