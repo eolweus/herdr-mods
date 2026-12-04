@@ -7,3 +7,7 @@ Double-click a file, or press ↗ on its preview, to open it in a tab. The tab's
 PDFs need poppler (`pdftoppm`) on this computer. Without it, macOS shows only the first page.
 
 To use it, set the layout's files block to `"mod": "files-work"` (the workbench layout already does).
+
+## Highlights from docmark
+
+A file opened with a `layer` (a [docmark](~/projects/docmark) layer file, usually by herdr-chat's **Open companion view** or a `docmark:` cite link) shows an agent's highlights: painted in rendered Markdown, boxed on PDF pages, and selected in other text. The header gets ‹ › to step through them, in document order or the order the answer cited them, and the note of the current one sits under it. The layer is reread every 1.5 s, so new highlights appear as the agent makes them. Bind `files-work.next-ref` and `files-work.prev-ref` in keys.json to step from the keyboard.

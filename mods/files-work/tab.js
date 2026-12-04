@@ -2,12 +2,14 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { focused, nextCommand, notify, panes, pickFiles, run, setShared, shared, spaces, theme } from "herdr";
 import { Preview } from "./preview.js";
+import { strip } from "./layer.js";
 
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 const claimed = (globalThis[Symbol.for("files-work.panes")] ??= new Set());
 const same = (a, b) => a.path === b.path && (a.on ?? null) === (b.on ?? null);
 
 // Other mods open a file in a viewer by appending { path, machine, line, pane, at, id } to the shared "files-work:open";
+// with { layer, chat, focus } it also shows a docmark layer's highlights (chat's only, when given) and goes to `focus`.
 // a live viewer keeps its tabs under "files-work:files:<pane>", and the last one focused is "files-work:last".
 const QUEUE = "files-work:open";
 
@@ -26,10 +28,11 @@ export class FileTab {
     this.files = [];
     this.at = 0;
     this.done = new Set();
-    this.add({ path: p.path, on: p.machine ?? null, line: p.line ?? null });
+    this.add({ path: p.path, on: p.machine ?? null, line: p.line ?? null, layer: p.layer, chat: p.chat, focus: p.focus });
     // A mod pane isn't told its id; a new tab is focused, so the focused unclaimed files-work pane is this one.
     cx.timer.every(300, (cx) => {
       const cur = this.current();
+      if (cur?.preview.pending || cur?.preview.layer?.pending) cx.notify();
       // Focusing the editor scrolls the selected line into view.
       if (cur?.preview.jump && cur.preview.code) { cur.preview.jump = false; cur.preview.code.focus(); }
       if (this.pane && panes().some((x) => x.pane === this.pane)) return this.take(cx);
@@ -46,7 +49,12 @@ export class FileTab {
       this.saved();
     });
     cx.spawn(async () => {
-      for (;;) if ((await nextCommand()) === "nvim" && this.pane && focused()?.pane === this.pane) this.nvim();
+      for (;;) {
+        const c = await nextCommand();
+        if (!this.pane || focused()?.pane !== this.pane) continue;
+        if (c === "nvim") this.nvim();
+        else if (c === "next-ref" || c === "prev-ref") this.step(c === "next-ref" ? 1 : -1, this.cx);
+      }
     });
   }
 
@@ -56,17 +64,21 @@ export class FileTab {
 
   // Opens `f`, or goes to its tab when it's already open.
   add(f, show = true) {
-    const file = { path: f.path, on: f.on ?? null, line: f.line ?? null };
+    const file = { path: f.path, on: f.on ?? null, line: f.line ?? null, layer: f.layer ?? null, chat: f.chat ?? null };
+    const mark = file.layer ? { layer: file.layer, chat: file.chat, focus: f.focus ?? null } : null;
     const i = this.files.findIndex((x) => same(x, file));
     if (i >= 0) {
       if (file.line && file.line !== this.files[i].line) {
         this.files[i].preview.release();
-        this.files[i] = { ...file, preview: new Preview(file.path, file.on, this.cx, file.line) };
+        this.files[i] = { ...file, preview: new Preview(file.path, file.on, this.cx, file.line, mark ?? this.files[i].preview.layerProps?.()) };
+      } else if (mark) {
+        this.files[i].preview.mark(mark, this.cx);
+        Object.assign(this.files[i], { layer: file.layer, chat: file.chat });
       }
       if (show) this.at = i;
       return;
     }
-    this.files.push({ ...file, preview: new Preview(file.path, file.on, this.cx, file.line) });
+    this.files.push({ ...file, preview: new Preview(file.path, file.on, this.cx, file.line, mark) });
     if (show) this.at = this.files.length - 1;
   }
 
@@ -76,7 +88,7 @@ export class FileTab {
     if (!mine.length) return;
     for (const q of mine) {
       this.done.add(q.id);
-      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null });
+      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null, layer: q.layer, chat: q.chat, focus: q.focus });
     }
     setShared(QUEUE, (shared(QUEUE) ?? []).filter((q) => !this.done.has(q.id) && Date.now() - (q.at ?? 0) < 60000));
     this.saved();
@@ -86,9 +98,14 @@ export class FileTab {
 
   saved() {
     if (!this.pane) return;
-    setShared(`files-work:files:${this.pane}`, { files: this.files.map(({ path, on, line }) => ({ path, on, line })), at: this.at });
+    setShared(`files-work:files:${this.pane}`, { files: this.files.map(({ path, on, line, layer, chat }) => ({ path, on, line, layer, chat })), at: this.at });
     const name = this.current()?.path.split("/").pop();
     if (name && panes().find((x) => x.pane === this.pane)?.name !== name) run("pane.rename", { pane: this.pane, name });
+  }
+
+  step(d, cx) {
+    this.current()?.preview.layer?.step(d);
+    cx.notify();
   }
 
   select(i, cx) {
@@ -187,10 +204,18 @@ export class FileTab {
           .child(button("zoom-out", "−", "Zoom out", (_e, cx) => { p.zoom = Math.max(0.25, p.zoom / 1.25); cx.notify(); }))
           .child(div().w(40).text_center().text_size(12).text_color(t.dim).child(`${Math.round(p.zoom * 100)}%`))
           .child(button("zoom-in", "+", "Zoom in", (_e, cx) => { p.zoom = Math.min(6, p.zoom * 1.25); cx.notify(); })))
+        .when(Boolean(p.layer?.list.length), (el) => el
+          .child(button("ref-prev", "‹", "Previous highlight", (_e, cx) => this.step(-1, cx)))
+          .child(div().flex_none().text_size(12).text_color(t.dim).child(`${p.layer.at + 1}/${p.layer.list.length}`))
+          .child(button("ref-next", "›", "Next highlight", (_e, cx) => this.step(1, cx)))
+          .child(button("ref-order", p.layer.order === "doc" ? "Doc order" : "Answer order",
+            p.layer.order === "doc" ? "Next goes down the document; click to follow the order the answer cited them" : "Next follows the order the answer cited them; click to go down the document",
+            (_e, cx) => { p.layer.toggleOrder(); cx.notify(); })))
         .when(p.markdown && Boolean(p.code), (el) => el.child(button("source", p.rendered ? "Source" : "Reader",
           p.rendered ? "Show the Markdown source" : "Show it rendered", (_e, cx) => { p.rendered = !p.rendered; cx.notify(); })))
         .child(button("outside", "Open", "Open in its default app", () => p.openOutside().catch((e) => notify({ title: "Couldn't open the file", body: String(e?.message ?? e), level: "error" }))))
         .child(button("nvim", "nvim", this.files.length > 1 ? "Open this file in nvim beside the viewer" : "Replace this tab with nvim", () => this.nvim())))
+      .when(Boolean(p.layer?.current()), (el) => el.child(strip(p.layer, t, (_e, cx) => { p.layer.jump = true; cx.notify(); })))
       .child(p.body(t));
   }
 

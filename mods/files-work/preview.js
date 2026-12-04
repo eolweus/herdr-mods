@@ -1,8 +1,9 @@
 import { div, image } from "gpui-kit";
-import { v_flex, Editor, EditorState, TextView } from "gpui-base";
+import { v_flex, Editor, EditorState, ScrollHandle, TextView } from "gpui-base";
 import { appHome, exec, readTextFile, settings, theme, window } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
+import { Layer, markdownBody, pdfMarks, pdfY } from "./layer.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "ico"]);
@@ -23,7 +24,7 @@ export function pruneCache() {
 }
 
 export class Preview {
-  constructor(path, on, cx, line = null) {
+  constructor(path, on, cx, line = null, mark = null) {
     this.path = path;
     this.line = line;
     this.on = on ?? null;
@@ -36,6 +37,8 @@ export class Preview {
     this.markdown = MARKDOWN.has(ext);
     this.rendered = this.markdown && !line;
     this.width = 0;
+    this.scroll = ScrollHandle.new();
+    if (mark?.layer) this.mark(mark, cx);
     cx.spawn(async (cx) => {
       try {
         if (this.kind === "text") await this.loadText();
@@ -48,8 +51,29 @@ export class Preview {
     });
   }
 
+  // Shows a docmark layer's highlights; `focus` is the highlight to go to.
+  mark({ layer, chat = null, focus = null }, cx) {
+    if (this.layer?.file !== layer || this.layer.chat !== chat) {
+      this.layer?.release();
+      this.layer = new Layer(layer, chat, this.on, focus, cx);
+      if (this.markdown) this.rendered = true;
+    } else if (focus) this.layer.select(focus);
+  }
+
+  layerProps() {
+    return this.layer ? { layer: this.layer.file, chat: this.layer.chat } : null;
+  }
+
+  select(id, cx) {
+    this.layer?.select(id);
+    cx.notify();
+  }
+
   release() {
     this.released = true;
+    this.layer?.release();
+    this.scroll?.release();
+    this.scroll = null;
     this.code?.release();
     this.code = null;
     exec("rm", ["-rf", this.dir]).catch(() => {});
@@ -142,6 +166,13 @@ ls "$2"`;
     if (this.error) return note(this.error);
     if (this.kind === "text") {
       if (!this.code) return note("Loading file…");
+      if (this.rendered && this.text !== undefined && this.layer?.list.length) return markdownBody(`md:${this.path}`, this.text, this.layer, t, this.scroll, (id, cx) => this.select(id, cx));
+      const cur = this.layer?.current();
+      if (this.layer?.jump && cur?.start != null && !this.rendered) {
+        this.layer.jump = false;
+        this.code.set_selected_range({ start: cur.start, end: cur.end });
+        this.jump = true;
+      }
       if (this.rendered && this.text !== undefined) return v_flex().id("markdown").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(24).py(20)
         .child(div().w_full().max_w(760).child(TextView.markdown(`md:${this.path}`, this.text).selectable(true).text_size(14).w_full()));
       const font = settings();
@@ -154,14 +185,40 @@ ls "$2"`;
     const w = Math.max(120, Math.min((this.width || 520) - 28, 900) * this.zoom);
     // Both axes only once zoomed wider than the pane; the both-axis area didn't take the wheel.
     const wide = w > (this.width || 520) - 28;
-    return v_flex().id("pdf-pages").flex_1().min_h(0).bg(t.hover)
+    const marker = this.pdfJump(w);
+    return v_flex().id("pdf-pages").flex_1().min_h(0).bg(t.hover).relative().track_scroll(this.scroll)
       .when(wide, (el) => el.overflow_scrollbar()).when(!wide, (el) => el.overflow_y_scrollbar())
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) > 2) { this.width = size.width; cx.notify(); }
       })
       .child(v_flex().flex_none().when(!wide, (el) => el.w_full()).p(14).gap(10).items_center()
-        .children(this.pages.map((p) => image(p.path).w(w).h(w * p.aspect).flex_none()))
+        .children(this.pages.map((p, i) => div().relative().w(w).h(w * p.aspect).flex_none()
+          .child(image(p.path).size_full())
+          .children(pdfMarks(this.layer, i + 1, w, w * p.aspect, t, (id, cx) => this.select(id, cx)))))
         .when(Boolean(this.onePage), (el) => el.child(note("Only the first page: install poppler (pdftoppm) for the rest")))
-        .when(Boolean(this.truncated), (el) => el.child(note("Showing the first 300 pages"))));
+        .when(Boolean(this.truncated), (el) => el.child(note("Showing the first 300 pages"))))
+      .when(marker !== null, (el) => el.child(div().absolute().left(0).top(marker).w(1).h(1)));
+  }
+
+  // A plain scroll area can't be set to an offset, so a 1px child is placed where revealing it
+  // (with the least scrolling) leaves the highlight a third of the way down.
+  // A request made while the tab is hidden or still laying out gets lost, so it's repeated (the tab's
+  // timer re-renders while `pending`) until the area is where it should be.
+  pdfJump(w) {
+    const cur = this.layer?.current();
+    if (this.layer?.jump && cur?.rects) {
+      const y = pdfY(this.pages, w, cur);
+      if (y === null) return this.marker ?? null;
+      this.layer.jump = false;
+      this.pending = { y, tries: 12 };
+    }
+    if (!this.pending) return this.marker ?? null;
+    const view = this.scroll.viewport_size().height, now = this.scroll.offset().y;
+    const max = Math.max(0, this.scroll.content_size().height - view);
+    const top = Math.min(max, Math.max(0, this.pending.y - view / 3));
+    if ((view && Math.abs(now - top) < 4) || --this.pending.tries < 0) { this.pending = null; return this.marker ?? null; }
+    this.marker = top > now ? top + (view || 600) - 1 : top;
+    this.scroll.scroll_to_item(1);
+    return this.marker;
   }
 }
