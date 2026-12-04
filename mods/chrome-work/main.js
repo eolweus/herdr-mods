@@ -97,7 +97,10 @@ export default class ChromeWork extends View {
     const t = theme();
     const collapsed = narrow();
     const icon = (name) => svg(`mods/workspace-chrome/${name}.svg`).size(15);
-    return h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
+    // The mouse's side buttons: a press outside this row arrives through on_mouse_down_out, which sees the whole window.
+    const side = (e, cx) => { if (e.button === "back") this.go(-1, cx); else if (e.button === "forward") this.go(1, cx); };
+    return h_flex().id("chrome-work").size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
+      .on_mouse_down("back", side).on_mouse_down("forward", side).on_mouse_down_out(side)
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, (el) => el.pl(76))
       .when(!collapsed, (el) => el
         .child(this.button("back", icon("chevron-left"), (_e, cx) => this.go(-1, cx), this.target(-1) !== null))
