@@ -1,30 +1,120 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { focused, nextCommand, notify, panes, run, spaces, theme } from "herdr";
+import { focused, nextCommand, notify, panes, pickFiles, run, setShared, shared, spaces, theme } from "herdr";
 import { Preview } from "./preview.js";
 
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 const claimed = (globalThis[Symbol.for("files-work.panes")] ??= new Set());
+const same = (a, b) => a.path === b.path && (a.on ?? null) === (b.on ?? null);
+
+// Other mods open a file in a viewer by appending { path, machine, line, pane, at, id } to the shared "files-work:open";
+// a live viewer keeps its tabs under "files-work:files:<pane>", and the last one focused is "files-work:last".
+const QUEUE = "files-work:open";
+
+// Sends a file to the viewer focused last; false when none is open.
+export function openInViewer(file) {
+  const pane = shared("files-work:last");
+  if (!pane || !panes().some((x) => x.pane === pane) || !shared(`files-work:files:${pane}`)) return false;
+  const queue = (shared(QUEUE) ?? []).filter((q) => Date.now() - (q.at ?? 0) < 60000);
+  setShared(QUEUE, [...queue, { ...file, pane, at: Date.now(), id: Math.random().toString(36).slice(2) }]);
+  return true;
+}
 
 export class FileTab {
   constructor(p, cx) {
-    this.path = p.path;
-    this.on = p.machine ?? null;
-    this.line = p.line ?? null;
-    this.preview = new Preview(this.path, this.on, cx, this.line);
+    this.cx = cx;
+    this.files = [];
+    this.at = 0;
+    this.done = new Set();
+    this.add({ path: p.path, on: p.machine ?? null, line: p.line ?? null });
     // A mod pane isn't told its id; a new tab is focused, so the focused unclaimed files-work pane is this one.
-    cx.timer.every(300, () => {
+    cx.timer.every(300, (cx) => {
+      const cur = this.current();
       // Focusing the editor scrolls the selected line into view.
-      if (this.preview.jump && this.preview.code) { this.preview.jump = false; this.preview.code.focus(); }
-      if (this.pane && panes().some((x) => x.pane === this.pane)) return;
+      if (cur?.preview.jump && cur.preview.code) { cur.preview.jump = false; cur.preview.code.focus(); }
+      if (this.pane && panes().some((x) => x.pane === this.pane)) return this.take(cx);
       const f = panes().find((x) => x.focused && x.mod === "files-work" && !claimed.has(x.pane));
       if (!f) return;
       claimed.add((this.pane = f.pane));
-      if (!f.name) run("pane.rename", { pane: f.pane, name: this.path.split("/").pop() });
+      // A reload starts from props; the tabs it had are kept under its pane.
+      const kept = shared(`files-work:files:${f.pane}`);
+      if (kept?.files?.length) {
+        for (const k of kept.files) this.add(k, false);
+        this.at = Math.min(kept.at ?? 0, this.files.length - 1);
+        cx.notify();
+      }
+      this.saved();
     });
     cx.spawn(async () => {
       for (;;) if ((await nextCommand()) === "nvim" && this.pane && focused()?.pane === this.pane) this.nvim();
     });
+  }
+
+  current() {
+    return this.files[this.at] ?? null;
+  }
+
+  // Opens `f`, or goes to its tab when it's already open.
+  add(f, show = true) {
+    const file = { path: f.path, on: f.on ?? null, line: f.line ?? null };
+    const i = this.files.findIndex((x) => same(x, file));
+    if (i >= 0) {
+      if (file.line && file.line !== this.files[i].line) {
+        this.files[i].preview.release();
+        this.files[i] = { ...file, preview: new Preview(file.path, file.on, this.cx, file.line) };
+      }
+      if (show) this.at = i;
+      return;
+    }
+    this.files.push({ ...file, preview: new Preview(file.path, file.on, this.cx, file.line) });
+    if (show) this.at = this.files.length - 1;
+  }
+
+  take(cx) {
+    if (focused()?.pane === this.pane && shared("files-work:last") !== this.pane) setShared("files-work:last", this.pane);
+    const mine = (shared(QUEUE) ?? []).filter((q) => q.pane === this.pane && !this.done.has(q.id));
+    if (!mine.length) return;
+    for (const q of mine) {
+      this.done.add(q.id);
+      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null });
+    }
+    setShared(QUEUE, (shared(QUEUE) ?? []).filter((q) => !this.done.has(q.id) && Date.now() - (q.at ?? 0) < 60000));
+    this.saved();
+    if (mine.some((q) => q.focus !== false)) run("pane.focus", { pane: this.pane });
+    cx.notify();
+  }
+
+  saved() {
+    if (!this.pane) return;
+    setShared(`files-work:files:${this.pane}`, { files: this.files.map(({ path, on, line }) => ({ path, on, line })), at: this.at });
+    const name = this.current()?.path.split("/").pop();
+    if (name && panes().find((x) => x.pane === this.pane)?.name !== name) run("pane.rename", { pane: this.pane, name });
+  }
+
+  select(i, cx) {
+    this.at = i;
+    this.saved();
+    cx.notify();
+  }
+
+  closeFile(i, cx) {
+    const [gone] = this.files.splice(i, 1);
+    gone.preview.release();
+    if (!this.files.length) {
+      if (this.pane) setShared(`files-work:files:${this.pane}`, null);
+      return void run("pane.close", { pane: this.pane });
+    }
+    if (this.at > i || this.at === this.files.length) this.at -= 1;
+    this.saved();
+    cx.notify();
+  }
+
+  async pick(cx) {
+    const paths = await pickFiles({ multiple: true }).catch((e) => (notify({ title: "Couldn't open the file picker", body: String(e?.message ?? e), level: "error" }), null));
+    if (!paths?.length) return;
+    for (const path of paths) this.add({ path, on: null });
+    this.saved();
+    cx.notify();
   }
 
   me() {
@@ -32,14 +122,19 @@ export class FileTab {
   }
 
   nvim() {
-    const me = this.me();
-    if (!me) return;
+    const me = this.me(), f = this.current();
+    if (!me || !f) return;
     const space = spaces().find((s) => s.tabs.some((t) => t.id === me.tab));
     const there = space?.machine ?? null;
     let argv;
-    if (there === this.on) argv = ["sh", "-c", 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; cd "$1" 2>/dev/null; shift; exec "${EDITOR:-nvim}" "$@"', "sh", this.path.replace(/\/[^/]*$/, "") || "/", ...(this.line ? [`+${this.line}`] : []), this.path];
-    else if (this.on && !there) argv = ["ssh", "-t", this.on, `cd ${quote(this.path.replace(/\/[^/]*$/, "") || "/")} 2>/dev/null; exec "\${EDITOR:-nvim}" ${this.line ? `+${this.line} ` : ""}${quote(this.path)}`];
-    else return notify({ title: "Can't open nvim here", body: `This tab is on ${there}, the file on ${this.on ?? "this computer"}`, level: "error" });
+    if (there === f.on) argv = ["sh", "-c", 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; cd "$1" 2>/dev/null; shift; exec "${EDITOR:-nvim}" "$@"', "sh", f.path.replace(/\/[^/]*$/, "") || "/", ...(f.line ? [`+${f.line}`] : []), f.path];
+    else if (f.on && !there) argv = ["ssh", "-t", f.on, `cd ${quote(f.path.replace(/\/[^/]*$/, "") || "/")} 2>/dev/null; exec "\${EDITOR:-nvim}" ${f.line ? `+${f.line} ` : ""}${quote(f.path)}`];
+    else return notify({ title: "Can't open nvim here", body: `This tab is on ${there}, the file on ${f.on ?? "this computer"}`, level: "error" });
+    // With other files open, nvim goes beside the viewer and only this file leaves it.
+    if (this.files.length > 1) {
+      run("pane.split", { pane: me.pane, direction: "right", argv });
+      return this.closeFile(this.at, this.cx);
+    }
     const mine = panes().filter((x) => x.tab === me.tab);
     if (mine.length === 1) {
       run("pane.split", { pane: me.pane, direction: "right", argv });
@@ -53,16 +148,41 @@ export class FileTab {
     run("pane.split", { pane: source, direction: "right", argv });
   }
 
+  tabs(t) {
+    const names = this.files.map((f) => f.path.split("/").pop());
+    return h_flex().id("file-tabs").h(34).flex_none().px(6).gap(2).items_center().border_b(1).border_color(t.border).bg(t.chrome)
+      .children(this.files.map((f, i) => {
+        const on = i === this.at;
+        const label = names.filter((n) => n === names[i]).length > 1 ? f.path.split("/").slice(-2).join("/") : names[i];
+        return h_flex().id(`file-tab-${i}`).min_w(0).h(26).max_w(220).pl(10).pr(4).gap(4).items_center().rounded(6).cursor_pointer()
+          .text_size(12.5).text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.background).border_1().border_color(t.border))
+          .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+          .tooltip(`${f.on ? `${f.on}:` : ""}${f.path}`)
+          .on_click((_e, cx) => this.select(i, cx))
+          .child(div().min_w(0).truncate().child(label))
+          .child(div().id(`file-tab-close-${i}`).flex_none().size(18).flex().items_center().justify_center().rounded(4).text_size(13).text_color(t.dim)
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.closeFile(i, cx); })
+            .child("×"));
+      }))
+      .child(div().id("file-tab-add").flex_none().size(24).ml(2).flex().items_center().justify_center().rounded(6).cursor_pointer()
+        .text_size(15).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open files from this computer")
+        .on_click((_e, cx) => this.pick(cx)).child("+"));
+  }
+
   render() {
-    const t = theme(), p = this.preview;
-    const name = this.path.split("/").pop(), dir = this.path.slice(0, -name.length - 1);
+    const t = theme(), f = this.current();
+    if (!f) return div().size_full().bg(t.background);
+    const p = f.preview;
+    const name = f.path.split("/").pop(), dir = f.path.slice(0, -name.length - 1);
     const button = (id, label, tip, click) => h_flex().id(id).flex_none().h(24).px(8).items_center().rounded(6).border_1().border_color(t.border)
       .cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(click).child(label);
     return v_flex().id("file-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      .child(this.tabs(t))
       .child(h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(svg("mods/files-work/file.svg").size(14).flex_none().text_color(t.muted))
-        .child(div().flex_none().font_semibold().child(this.line ? `${name}:${this.line}` : name))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(`${this.on ? `${this.on}:` : ""}${dir}`))
+        .child(div().flex_none().font_semibold().child(f.line ? `${name}:${f.line}` : name))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(`${f.on ? `${f.on}:` : ""}${dir}`))
         .when(p.kind === "pdf" && Boolean(p.pages?.length), (el) => el
           .child(button("zoom-out", "−", "Zoom out", (_e, cx) => { p.zoom = Math.max(0.25, p.zoom / 1.25); cx.notify(); }))
           .child(div().w(40).text_center().text_size(12).text_color(t.dim).child(`${Math.round(p.zoom * 100)}%`))
@@ -70,12 +190,12 @@ export class FileTab {
         .when(p.markdown && Boolean(p.code), (el) => el.child(button("source", p.rendered ? "Source" : "Reader",
           p.rendered ? "Show the Markdown source" : "Show it rendered", (_e, cx) => { p.rendered = !p.rendered; cx.notify(); })))
         .child(button("outside", "Open", "Open in its default app", () => p.openOutside().catch((e) => notify({ title: "Couldn't open the file", body: String(e?.message ?? e), level: "error" }))))
-        .child(button("nvim", "nvim", "Replace this tab with nvim", () => this.nvim())))
+        .child(button("nvim", "nvim", this.files.length > 1 ? "Open this file in nvim beside the viewer" : "Replace this tab with nvim", () => this.nvim())))
       .child(p.body(t));
   }
 
   close() {
     claimed.delete(this.pane);
-    this.preview.release();
+    for (const f of this.files) f.preview.release();
   }
 }
