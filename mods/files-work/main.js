@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with read-only previews; with props.path, one file in a tab.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, theme, window, props, run } from "herdr";
+import { spaces, panes, focused, exec, watchFolder, theme, window, props, run, notify, setShared, shared } from "herdr";
 import { Preview, pruneCache } from "./preview.js";
 import { FileTab, openInViewer } from "./tab.js";
 
@@ -249,6 +249,26 @@ export default class Files extends View {
     run("tab.new", { name: path.split("/").pop(), mod: "files-work", props: { path: `${this.root}/${path}`, machine: this.on } });
   }
 
+  fileMenu(path, depth, t) {
+    const choice = (id, label, click) => div().id(id).px(8).h(22).flex().items_center().rounded(5).border_1().border_color(t.border)
+      .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { this.menuFor = null; click(); cx.notify(); }).child(label);
+    return h_flex().id(`file-menu-${path}`).flex_none().pl(8 + depth * 18 + 19).py(3).gap(6)
+      .child(choice(`attach-${path}`, "Attach to chat", () => this.attach(path)))
+      .child(choice(`viewer-${path}`, "Open in viewer", () => this.openTab(path)));
+  }
+
+  // herdr-chat keeps a chat's related docs; it picks requests for its pane off "herdr-chat:attach".
+  attach(path) {
+    const f = focused();
+    const chats = panes().filter((p) => p.mod === "herdr-chat" && p.tab === f?.tab && shared(`herdr-chat:info:${p.pane}`));
+    const chat = chats.find((p) => p.pane === f.pane) ?? chats[0];
+    if (!chat) return notify({ title: "No chat to attach to", body: "Open the chat this doc belongs to in this tab first", level: "error" });
+    const queue = (shared("herdr-chat:attach") ?? []).filter((q) => Date.now() - (q.at ?? 0) < 60000);
+    setShared("herdr-chat:attach", [...queue, { pane: chat.pane, path: `${this.root}/${path}`, machine: this.on, at: Date.now(), id: Math.random().toString(36).slice(2) }]);
+    notify({ title: "Attached to the chat", body: path.split("/").pop(), level: "success" });
+  }
+
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
@@ -259,7 +279,9 @@ export default class Files extends View {
         .child(entry.dir ? svg(`mods/files-work/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files-work/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)))
+        .when(!entry.dir, el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menuFor = this.menuFor === path ? null : path; cx.notify(); })));
+      if (!entry.dir && this.menuFor === path) out.push(this.fileMenu(path, depth, t));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
     return out;
