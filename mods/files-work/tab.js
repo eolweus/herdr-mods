@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { focused, nextCommand, notify, panes, pickFiles, run, setShared, shared, spaces, theme, window } from "herdr";
+import { focused, machines, nextCommand, notify, openOverlay, panes, pickFiles, run, setShared, shared, spaces, theme, window } from "herdr";
 import { Preview } from "./preview.js";
 import { strip } from "./layer.js";
 
@@ -42,6 +42,7 @@ export class FileTab {
         for (const x of this.files) x.preview.layer?.poll(cx);
         if (cur && window()?.active !== false) this.refresh(cur, cx);
       }
+      this.takePicked(cx);
       if (this.pane && panes().some((x) => x.pane === this.pane)) return this.take(cx);
       const f = panes().find((x) => x.focused && x.mod === "files-work" && !claimed.has(x.pane)) ?? this.reloaded();
       if (!f) return;
@@ -243,6 +244,33 @@ export class FileTab {
     cx.notify();
   }
 
+  // + asks which machine when there's more than this one; another machine's files come from folder-picker's browser.
+  plus(cx) {
+    const others = machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name);
+    if (!others.length) return this.pick(cx);
+    this.choosing = !this.choosing;
+    cx.notify();
+  }
+
+  pickOn(machine, cx) {
+    this.choosing = false;
+    if (!machine) return this.pick(cx);
+    const cur = this.current();
+    const folder = cur && cur.on === machine ? cur.path.slice(0, cur.path.lastIndexOf("/")) : null;
+    this.picking = { id: `files-work:${Math.random().toString(36).slice(2)}`, at: Date.now() };
+    openOverlay({ mod: "folder-picker", kind: "dialog", width: 540, height: 500, props: { view: "browse", files: true, id: this.picking.id, machine, folder } });
+    cx.notify();
+  }
+
+  takePicked(cx) {
+    const r = shared("folder-picker.result");
+    if (!this.picking || r?.id !== this.picking.id || !r.file) return;
+    this.picking = null;
+    this.add({ path: r.file, on: r.machine ?? null });
+    this.saved();
+    cx.notify();
+  }
+
   async pick(cx) {
     const paths = await pickFiles({ multiple: true }).catch((e) => (notify({ title: "Couldn't open the file picker", body: String(e?.message ?? e), level: "error" }), null));
     if (!paths?.length) return;
@@ -300,8 +328,12 @@ export class FileTab {
             .child("×"));
       }))
       .child(div().id("file-tab-add").flex_none().size(24).ml(2).flex().items_center().justify_center().rounded(6).cursor_pointer()
-        .text_size(15).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open files from this computer")
-        .on_click((_e, cx) => this.pick(cx)).child("+"));
+        .text_size(15).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open files")
+        .on_click((_e, cx) => this.plus(cx)).child("+"))
+      .when(Boolean(this.choosing), (el) => el.children([null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)].map((m) =>
+        div().id(`file-tab-on-${m ?? "local"}`).flex_none().h(24).px(8).ml(2).flex().items_center().rounded(6).border_1().border_color(t.border).cursor_pointer()
+          .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => this.pickOn(m, cx)).child(m ?? "This computer"))));
   }
 
   render() {
