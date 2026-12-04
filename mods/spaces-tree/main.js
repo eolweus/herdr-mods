@@ -877,13 +877,13 @@ export default class Spaces extends View {
   // A badge per agent state in the space (needs you, working, done, idle), then the fold chevron.
   badges(key, mine, t) {
     const n = (st) => mine.filter((a) => a.status === st).length;
-    const badge = (st, count, mark, color, tip) => div().id(`${key}-${st}`).flex_none().h(20).px(6).gap(4).rounded(10)
-      .bg(color + "22").text_color(color).text_size(11.5).font_semibold().flex().items_center().tooltip(`${count} ${tip}`)
+    const badge = (st, count, mark, color, tip) => div().id(`${key}-${st}`).flex_none().h(20).gap(5)
+      .text_color(color).text_size(11.5).font_semibold().flex().items_center().tooltip(`${count} ${tip}`)
       .child(mark).child(String(count));
     const dot = (color, hollow) => div().size(7).rounded(4).when(hollow, (el) => el.border(1.5).border_color(color)).when(!hollow, (el) => el.bg(color));
     const idle = t.idle ?? t.dim;
-    return h_flex().flex_none().gap(4).items_center()
-      .when(n("blocked") > 0, (el) => el.child(badge("blocked", n("blocked"), div().child("!"), t.blocked, "need you")))
+    return h_flex().flex_none().gap(10).items_center()
+      .when(n("blocked") > 0, (el) => el.child(badge("blocked", n("blocked"), dot(t.blocked), t.blocked, "need you")))
       .when(n("working") > 0, (el) => el.child(badge("working", n("working"), svg("mods/workspace-chrome/spinner.svg").size(10).spin(900), t.working, "working")))
       .when(n("done") > 0, (el) => el.child(badge("done", n("done"), dot(t.done), t.done, "done")))
       .when(n("idle") > 0, (el) => el.child(badge("idle", n("idle"), dot(idle, true), idle, "idle")));
@@ -929,7 +929,8 @@ export default class Spaces extends View {
       .relative()
       .id(`space-${w.id}`)
       .when(Boolean(strip) && !tree, el => el.child(strip))
-      .px(8)
+      .pl(tree ? 8 : 14)
+      .pr(8)
       .h(rowHeight({ tree }) + (sub ? 14 : 0))
       .flex_none()
       .justify_center()
