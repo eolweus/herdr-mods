@@ -80,10 +80,17 @@ export class FileTab {
         Object.assign(this.files[i], { layer: file.layer, chat: file.chat });
       }
       if (show) this.at = i;
-      return;
+      return this.wire(this.files[i].preview, f.anchor);
     }
     this.files.push({ ...file, preview: new Preview(file.path, file.on, this.cx, file.line, mark) });
     if (show) this.at = this.files.length - 1;
+    this.wire(this.files.at(-1).preview, f.anchor);
+  }
+
+  // A link in a Markdown preview opens its file as another tab here.
+  wire(preview, anchor) {
+    preview.onOpen = (f) => { this.add(f); this.saved(); this.cx.notify(); };
+    if (anchor) preview.anchor = anchor;
   }
 
   take(cx) {
@@ -92,7 +99,7 @@ export class FileTab {
     if (!mine.length) return;
     for (const q of mine) {
       this.done.add(q.id);
-      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null, layer: q.layer, chat: q.chat, focus: q.focus });
+      this.add({ path: q.path, on: q.machine ?? null, line: q.line ?? null, layer: q.layer, chat: q.chat, focus: q.focus, anchor: q.anchor });
     }
     setShared(QUEUE, (shared(QUEUE) ?? []).filter((q) => !this.done.has(q.id) && Date.now() - (q.at ?? 0) < 60000));
     this.saved();

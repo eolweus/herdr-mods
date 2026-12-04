@@ -161,7 +161,7 @@ export function badge(h, t, on) {
 }
 
 // Rendered Markdown as one TextView per block, with highlights painted and notes after the block they end in.
-export function markdownBody(id, text, layer, t, scroll, select, onSelect) {
+export function markdownBody(id, text, layer, t, scroll, select, onSelect, onLink = null) {
   layer.check(text);
   const blocks = (layer.blocksFor === text ? layer.blocks : (layer.blocks = splitBlocks(text), layer.blocksFor = text, layer.blocks));
   const cur = layer.current();
@@ -174,7 +174,7 @@ export function markdownBody(id, text, layer, t, scroll, select, onSelect) {
     for (const h of mine) if (h.start >= b.start) h.block = i;
     const view = mine.reduce((el, h) => el.highlight_range(Math.max(h.start, b.start) - b.start, Math.min(h.end, b.end) - b.start, tint(t, h, h === cur ? "88" : "3a")),
       TextView.markdown(`${id}:${i}:${b.start}`, text.slice(b.start, b.end)).selectable(true).text_size(14).w_full()
-        .on_selection_change((sel, cx) => onSelect(sel, b.start, cx)));
+        .on_selection_change((sel, cx) => onSelect(sel, b.start, cx)).map((el) => (onLink ? el.on_link_click(onLink) : el)));
     children.push(div().w_full().max_w(760).pb(12).child(view));
     const notes = mine.filter((h) => h.end <= b.end && h.note);
     if (notes.length) children.push(v_flex().w_full().max_w(760).pb(12).gap(4).children(notes.map((h) =>

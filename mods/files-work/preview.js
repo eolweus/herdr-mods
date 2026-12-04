@@ -3,12 +3,21 @@ import { v_flex, Editor, EditorState, ScrollHandle, TextView } from "gpui-base";
 import { appHome, exec, readTextFile, settings, theme, window } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
-import { Layer, markdownBody, pdfMarks, pdfY } from "./layer.js";
+import { Layer, markdownBody, pdfMarks, pdfY, splitBlocks } from "./layer.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "ico"]);
 const MARKDOWN = new Set(["md", "markdown"]);
 const MAX = 100 * 1024 * 1024;
+const slug = (s) => s.toLowerCase().replace(/[*_`~\[\]()]/g, "").trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
+function resolvePath(dir, rel) {
+  const out = dir.split("/");
+  for (const part of rel.split("/")) {
+    if (part === "..") out.pop();
+    else if (part && part !== ".") out.push(part);
+  }
+  return out.join("/") || "/";
+}
 // Herdr started from the Dock doesn't have Homebrew on its PATH.
 const PATH = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; ';
 const CACHE = "data/files-work/cache";
@@ -49,6 +58,37 @@ export class Preview {
       }
       if (!this.released) cx.notify();
     });
+  }
+
+  blocks() {
+    if (this.blocksFor !== this.text) { this.blockList = splitBlocks(this.text); this.blocksFor = this.text; }
+    return this.blockList;
+  }
+
+  // Web links go to the browser, #anchors scroll here, other files open beside as viewer tabs through onOpen.
+  link(url, cx) {
+    if (/^(https?|mailto):/i.test(url)) return cx.open_url(url);
+    const raw = url.replace(/^file:\/\//, ""), hash = raw.indexOf("#");
+    const target = decodeURIComponent(hash >= 0 ? raw.slice(0, hash) : raw), anchor = hash >= 0 ? decodeURIComponent(raw.slice(hash + 1)) : null;
+    const dir = this.path.slice(0, this.path.lastIndexOf("/"));
+    // TextView may hand a relative link back rooted at "/"; real absolute paths start at a known top folder.
+    const absolute = /^\/(Users|home|tmp|private|opt|var|etc|Volumes|mnt|srv|root)\//.test(target);
+    const path = !target ? this.path : absolute ? target : resolvePath(dir, target.replace(/^\//, ""));
+    if (path === this.path) { if (anchor) { this.anchor = anchor; cx.notify(); } return; }
+    this.onOpen?.({ path, on: this.on, anchor });
+  }
+
+  // Scrolls to `this.anchor`'s heading once the text is in; `child` maps a block to its child in the scroll area.
+  seek(child) {
+    // Repeated over a few frames, as a request made mid-layout is dropped.
+    if (this.seeking && --this.seeking.tries >= 0) this.scroll.scroll_to_item(this.seeking.child);
+    else this.seeking = null;
+    if (!this.anchor || this.text === undefined) return;
+    const want = slug(this.anchor);
+    const i = this.blocks().findIndex((b) => { const m = /^#{1,6}\s+(.*)$/m.exec(this.text.slice(b.start, b.end)); return m && slug(m[1]) === want; });
+    if (i >= 0 && child(i) == null) return;
+    this.anchor = null;
+    if (i >= 0) this.seeking = { child: child(i), tries: 4 };
   }
 
   // Shows a docmark layer's highlights; `focus` is the highlight to go to.
@@ -173,16 +213,23 @@ ls "$2"`;
     if (this.error) return note(this.error);
     if (this.kind === "text") {
       if (!this.code) return note("Loading file…");
-      if (this.rendered && this.text !== undefined && this.layer?.list.length) return markdownBody(`md:${this.path}`, this.text, this.layer, t, this.scroll, (id, cx) => this.select(id, cx), (sel, base, cx) => this.selected(sel, base, cx));
+      if (this.rendered && this.text !== undefined && this.layer?.list.length) {
+        this.seek((i) => this.layer.childOf?.[i]);
+        return markdownBody(`md:${this.path}`, this.text, this.layer, t, this.scroll, (id, cx) => this.select(id, cx), (sel, base, cx) => this.selected(sel, base, cx), (url, cx) => this.link(url, cx));
+      }
       const cur = this.layer?.current();
       if (this.layer?.jump && cur?.start != null && !this.rendered) {
         this.layer.jump = false;
         this.code.set_selected_range({ start: cur.start, end: cur.end });
         this.jump = true;
       }
-      if (this.rendered && this.text !== undefined) return v_flex().id("markdown").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(24).py(20)
-        .child(div().w_full().max_w(760).child(TextView.markdown(`md:${this.path}`, this.text).selectable(true).text_size(14).w_full()
-          .on_selection_change((sel, cx) => this.selected(sel, 0, cx))));
+      // One view per block, so a #heading link can scroll to its block.
+      if (this.rendered && this.text !== undefined) {
+        this.seek((i) => i);
+        return v_flex().id("markdown").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).items_center().px(24).py(20)
+          .children(this.blocks().map((b, i) => div().w_full().max_w(760).pb(12).child(TextView.markdown(`md:${this.path}:${i}:${b.start}`, this.text.slice(b.start, b.end))
+            .selectable(true).text_size(14).w_full().on_selection_change((sel, cx) => this.selected(sel, b.start, cx)).on_link_click((url, cx) => this.link(url, cx)))));
+      }
       const font = settings();
       return Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0);
     }
