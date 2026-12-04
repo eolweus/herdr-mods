@@ -841,11 +841,13 @@ export default class Spaces extends View {
   }
 
   // One stacked segment per machine; this computer, when uncolored, shows as a plain one beside the others.
-  machineStrip(list, t, h) {
+  machineStrip(list, t, dot) {
     const colors = list.map((m) => machineColor(m));
     if (!colors.some(Boolean)) return null;
-    return v_flex().absolute().left(4).top(0).when(Boolean(h), (el) => el.h(h)).when(!h, (el) => el.bottom(0)).justify_center().gap(3)
+    if (dot) return v_flex().absolute().left(4).top(0).bottom(0).justify_center().gap(3)
       .children(colors.map((c) => div().size(6).rounded(3).bg(c ?? t.dim)));
+    return v_flex().absolute().left(1).top(9).bottom(9).w(3).gap(2)
+      .children(colors.map((c) => div().flex_1().rounded(2).bg(c ?? t.dim)));
   }
 
   spaceMachines(w) {
@@ -860,7 +862,7 @@ export default class Spaces extends View {
 
   agentRow(a, t, tree) {
     const pane = panes().find((p) => p.pane === a.pane);
-    const strip = pane && this.machineStrip([paneMachine(pane)], t);
+    const strip = pane && this.machineStrip([paneMachine(pane)], t, true);
     const pic = a.program?.icon ? (a.program.tint ? svg(a.program.icon).size(13).flex_none().text_color(t.muted) : image(a.program.icon).w(13).h(13).flex_none()) : null;
     return h_flex().id(`space-agent-${a.address}`).relative().h(28).flex_none().pl(tree ? 52 : 36).pr(8).gap(8).items_center().rounded(7)
       .when(Boolean(strip) && !tree, (el) => el.child(strip))
@@ -924,8 +926,7 @@ export default class Spaces extends View {
     const mc = machineColor(w.machine);
     const label = solo ? this.agentLabel(solo) : w.name;
     const sub = g ? this.gitLine(g, tree, label, t) : null;
-    // With a second line the dot lines up with the name, not the middle of the row.
-    const strip = this.machineStrip(this.spaceMachines(w), t, sub ? rowHeight({ tree }) : null);
+    const strip = this.machineStrip(this.spaceMachines(w), t);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
