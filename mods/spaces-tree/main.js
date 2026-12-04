@@ -921,9 +921,6 @@ export default class Spaces extends View {
     // A space with one agent is shown as that agent.
     const solo = mine.length === 1 ? mine[0] : null;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
-    const colors = shared("space.colors") ?? {};
-    const color = colors[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const mc = machineColor(w.machine);
     const strip = this.machineStrip(this.spaceMachines(w), t);
     const label = solo ? this.agentLabel(solo) : w.name;
@@ -982,7 +979,6 @@ export default class Spaces extends View {
           .when(Boolean(tree), el => el.pl(22).child(companion === "handoff"
             ? div().w(13).flex_none().text_size(14).font_bold().text_color(kindColor({ kind: "standalone" })).child("⤷")
             : svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(22).flex_none().rounded(6).bg(fill).items_center().justify_center().text_size(12).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(div().id(`space-name-${w.id}`).min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground)
               .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
