@@ -152,12 +152,16 @@ ls "$2"`;
     if (this.kind === "image") return this.image ? div().flex_1().min_h(0).p(12).child(image(this.image).size_full()) : note("Loading image…");
     if (!this.pages?.length) return note("Rendering PDF…");
     const w = Math.max(120, Math.min((this.width || 520) - 28, 900) * this.zoom);
-    return v_flex().id("pdf-pages").flex_1().min_h(0).overflow_scrollbar().p(14).gap(10).items_center().bg(t.hover)
+    // Both axes only once zoomed wider than the pane; the both-axis area didn't take the wheel.
+    const wide = w > (this.width || 520) - 28;
+    return v_flex().id("pdf-pages").flex_1().min_h(0).bg(t.hover)
+      .when(wide, (el) => el.overflow_scrollbar()).when(!wide, (el) => el.overflow_y_scrollbar())
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) > 2) { this.width = size.width; cx.notify(); }
       })
-      .children(this.pages.map((p) => image(p.path).w(w).h(w * p.aspect).flex_none()))
-      .when(Boolean(this.onePage), (el) => el.child(note("Only the first page: install poppler (pdftoppm) for the rest")))
-      .when(Boolean(this.truncated), (el) => el.child(note("Showing the first 300 pages")));
+      .child(v_flex().flex_none().when(!wide, (el) => el.w_full()).p(14).gap(10).items_center()
+        .children(this.pages.map((p) => image(p.path).w(w).h(w * p.aspect).flex_none()))
+        .when(Boolean(this.onePage), (el) => el.child(note("Only the first page: install poppler (pdftoppm) for the rest")))
+        .when(Boolean(this.truncated), (el) => el.child(note("Showing the first 300 pages"))));
   }
 }
