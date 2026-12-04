@@ -2,7 +2,8 @@
 //   openOverlay({ mod: "folder-picker", kind: "popup", width: 280, props: { id, machine, folder } })
 // view "recent" (default) lists recent folders with search and "Open folder…"; view "browse" is the
 // folder browser (kind "dialog", 540x500). The choice lands in shared "folder-picker.result" as
-// { id, folder, machine, at }; callers match their own id.
+// { id, folder, machine, at }; callers match their own id. With props.files, browse lists files too and a
+// clicked file is the result, as { id, file, machine, at }.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, exec, home, openOverlay, props, setShared, shared, theme } from "herdr";
@@ -35,6 +36,14 @@ pwd
 for d in * .*; do
   case "$d" in .|..) continue ;; esac
   [ -d "$d" ] && printf '%s\n' "$d"
+done
+true`;
+const LIST_FILES = String.raw`
+cd -- "$1" 2>/dev/null || { echo "No such folder: $1" >&2; exit 3; }
+pwd
+for d in * .*; do
+  case "$d" in .|..) continue ;; esac
+  if [ -d "$d" ]; then printf 'd/%s\n' "$d"; elif [ -e "$d" ]; then printf 'f/%s\n' "$d"; fi
 done
 true`;
 
@@ -198,7 +207,7 @@ export default class FolderPicker extends View {
     this.filterBox.on("submit", (e, cx) => {
       if (e?.secondary) return this.choose(this.path);
       const hit = this.visible()[this.at];
-      if (hit) this.load(hit.path, cx);
+      if (hit) this.open(hit, cx);
     });
     this.nameBox = InputState.new({ placeholder: "New folder name" });
     this.nameBox.on("submit", (_e, cx) => this.create(cx));
@@ -225,7 +234,7 @@ export default class FolderPicker extends View {
     this.nonce = nonce;
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await exec("sh", ["-c", LIST, "sh", path], { on: this.machine }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      const r = await exec("sh", ["-c", this.p.files ? LIST_FILES : LIST, "sh", path], { on: this.machine }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       if (nonce !== this.nonce) return;
       this.loading = false;
       if (r.code !== 0) {
@@ -233,7 +242,9 @@ export default class FolderPicker extends View {
       } else {
         const [where, ...names] = r.stdout.split("\n").filter(Boolean);
         this.path = where;
-        this.entries = names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
+        const kind = (n) => (!this.p.files ? "d" : n[0]), name = (n) => (this.p.files ? n.slice(2) : n);
+        this.entries = names.map((n) => ({ name: name(n), file: kind(n) === "f" }))
+          .sort((a, b) => a.file - b.file || a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
         this.error = null;
         this.filter = "";
         this.filterBox.set_value("");
@@ -245,11 +256,17 @@ export default class FolderPicker extends View {
     });
   }
 
+  open(e, cx) {
+    if (!e.file) return this.load(e.path, cx);
+    setShared("folder-picker.result", { id: this.p.id ?? null, file: e.path, machine: this.machine, at: Date.now() });
+    closeOverlay(this.p.overlay);
+  }
+
   visible() {
     const f = this.filter.trim().toLowerCase();
-    const names = this.entries.filter((n) => (f.startsWith(".") || !n.startsWith(".")) && (!f || n.toLowerCase().includes(f)));
+    const names = this.entries.filter(({ name: n }) => (f.startsWith(".") || !n.startsWith(".")) && (!f || n.toLowerCase().includes(f)));
     const up = this.path && this.path !== "/" && !f ? [{ name: "..", path: parent(this.path) }] : [];
-    return [...up, ...names.map((n) => ({ name: n, path: `${this.path === "/" ? "" : this.path}/${n}` }))];
+    return [...up, ...names.map((n) => ({ name: n.name, file: n.file, path: `${this.path === "/" ? "" : this.path}/${n.name}` }))];
   }
 
   startCreate(cx) {
@@ -317,14 +334,14 @@ export default class FolderPicker extends View {
       .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.opacity(0.85)).on_click(action).child(text);
     const row = (e, i) => h_flex().id(`dir-${i}`).px(10).h(30).flex_none().gap(10).items_center().rounded(6).cursor_pointer()
       .bg(i === this.at ? t.hover : t.background).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.load(e.path, cx))
-      .child(svg(icon("folder")).size(14).text_color(t.muted))
+      .on_click((_e, cx) => this.open(e, cx))
+      .child(svg(icon(e.file ? "file" : "folder")).size(14).text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(e.name));
     const note = (text, color) => div().px(10).py(8).text_size(12.5).text_color(color ?? t.dim).child(text);
     return v_flex().id("folder-browse").track_focus(this.handle).on_key_down((e, cx) => this.browseKey(e, cx))
       .size_full().p(16).gap(10).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center().gap(12)
-        .child(div().flex_1().text_size(15).font_semibold().child(this.machine ? `Select folder on ${this.machine}` : "Select folder"))
+        .child(div().flex_1().text_size(15).font_semibold().child(`Select ${this.p.files ? "a file" : "folder"}${this.machine ? ` on ${this.machine}` : ""}`))
         .child(div().id("new-folder").px(6).py(2).rounded(5).cursor_pointer().text_size(13).text_color(t.foreground)
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.startCreate(cx)).child("New folder"))
         .child(div().id("close").p(3).rounded(5).cursor_pointer().hover((s) => s.bg(t.hover))
@@ -345,12 +362,12 @@ export default class FolderPicker extends View {
         .child(v_flex().id("dirs").flex_1().min_h(0).px(6).pb(6).overflow_y_scrollbar().track_scroll(this.scroll)
           .children(this.error ? [note(this.error, t.blocked)]
             : !this.path || (this.loading && !list.length) ? [note("Reading…")]
-            : !list.length ? [note(this.filter ? "No folder matches" : "No folders here")]
+            : !list.length ? [note(this.filter ? "Nothing matches" : this.p.files ? "Empty folder" : "No folders here")]
             : list.map(row))))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().truncate().text_size(11.5).text_color(t.dim).child("↑↓ Enter to open · ⌫ up · ⌘Enter to select"))
+        .child(div().flex_1().truncate().text_size(11.5).text_color(t.dim).child(this.p.files ? "↑↓ Enter to open · ⌫ up" : "↑↓ Enter to open · ⌫ up · ⌘Enter to select"))
         .child(button("cancel", "Cancel", false, () => this.dismiss()))
-        .child(button("select", "Select folder", true, () => this.choose(this.path))));
+        .when(!this.p.files, (el) => el.child(button("select", "Select folder", true, () => this.choose(this.path)))));
   }
 
   render() {
