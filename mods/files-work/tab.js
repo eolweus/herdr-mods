@@ -362,7 +362,12 @@ export class FileTab {
     const name = f.path.split("/").pop(), dir = f.path.slice(0, -name.length - 1);
     const button = (id, label, tip, click) => h_flex().id(id).flex_none().h(24).px(8).items_center().rounded(6).border_1().border_color(t.border)
       .cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(click).child(label);
-    return v_flex().id("file-tab").track_focus(this.handle).relative().size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+    return v_flex().id("file-tab").track_focus(this.handle).relative()
+      // Herdr doesn't focus a mod pane on click, and its keys.json section follows the focused pane.
+      .on_mouse_down("left", () => {
+        if (this.pane && focused()?.pane !== this.pane) run("pane.focus", { pane: this.pane });
+        if (p.kind !== "text") this.handle.focus();
+      }).size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
       .on_size_change((size) => { this.width = size.width; })
       .child(this.tabs(t))
