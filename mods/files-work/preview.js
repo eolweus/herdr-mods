@@ -260,11 +260,16 @@ ls "$2"`;
       .when(Boolean(this.truncated), (el) => el.child(note("Showing the first 300 pages")));
     const area = v_flex().id("pdf-pages").flex_1().min_h(0).bg(t.hover).relative().track_scroll(this.scroll).overflow_y_scrollbar()
       .on_size_change((size, cx) => {
+        if (Math.abs(size.height - (this.viewH ?? 0)) > 2) { this.viewH = size.height; cx.notify(); }
         if (Math.abs(size.width - this.width) > 2) { this.width = size.width; cx.notify(); }
       })
       .child(wide ? div().id("pdf-wide").w_full().flex_none().overflow_x_scrollbar().child(pages) : pages)
       .when(marker !== null, (el) => el.child(div().absolute().left(0).top(marker).w(1).h(1)));
-    return this.finder?.open ? v_flex().flex_1().min_h(0).child(this.finder.bar(t)).child(area) : area;
+    if (!this.finder?.open) return area;
+    const total = this.pages.reduce((sum, p) => sum + w * p.aspect + 10, 18);
+    const pos = (r) => (pdfY(this.pages, w, { rects: [r] }) ?? 0) / total;
+    return v_flex().flex_1().min_h(0).child(this.finder.bar(t))
+      .child(div().flex_1().min_h(0).relative().flex().flex_col().child(area).children(this.finder.ticks(pos, this.viewH, t)));
   }
 
   // Scrolls a box on a page (fractions of the page, as search hits and highlights have) into view.
