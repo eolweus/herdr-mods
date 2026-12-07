@@ -57,7 +57,7 @@ export class PdfFind {
     });
   }
 
-  // A hit's boxes are its words, merged per line.
+  // Only word boxes are known, so a partial match is cut out by its share of the word's letters.
   search(cx) {
     this.query = this.input.value().trim().toLowerCase().replace(/\s+/g, " ");
     this.hits = [];
@@ -66,9 +66,11 @@ export class PdfFind {
       for (let from = pg.text.indexOf(this.query); from >= 0; from = pg.text.indexOf(this.query, from + 1)) {
         const to = from + this.query.length, rects = [];
         for (const wd of pg.words.filter((wd) => wd.end > from && wd.start < to)) {
+          const n = wd.end - wd.start, per = (wd.x1 - wd.x0) / n;
+          const x0 = wd.x0 + per * Math.max(0, from - wd.start), x1 = wd.x1 - per * Math.max(0, wd.end - to);
           const last = rects.at(-1);
-          if (last && Math.abs(last.y - wd.y0) < 0.004) last.w = wd.x1 - last.x;
-          else rects.push({ page: i + 1, x: wd.x0, y: wd.y0, w: wd.x1 - wd.x0, h: wd.y1 - wd.y0 });
+          if (last && Math.abs(last.y - wd.y0) < 0.004) last.w = x1 - last.x;
+          else rects.push({ page: i + 1, x: x0, y: wd.y0, w: x1 - x0, h: wd.y1 - wd.y0 });
         }
         this.hits.push({ page: i + 1, rects });
       }
@@ -94,6 +96,17 @@ export class PdfFind {
     return this.hits.flatMap((hit, n) => hit.page !== page ? [] : hit.rects.map((r, i) =>
       div().absolute().left(r.x * w - 1).top(r.y * h - 1).w(r.w * w + 2).h(r.h * h + 2).rounded(2)
         .bg(n === this.at ? "#ff9f0a88" : "#ffd60a55").when(n === this.at, (el) => el.border_1().border_color("#ff9f0a"))));
+  }
+
+  // Each hit's place in the whole document, as a tick on the scrollbar.
+  ticks(pos, viewH, t) {
+    if (!this.open || !viewH) return [];
+    return this.hits.map((hit, n) => {
+      const y = Math.min(viewH - 3, Math.max(0, pos(hit.rects[0]) * viewH));
+      return div().id(`find-tick-${n}`).absolute().right(1).top(y).w(8).h(3).rounded(1).cursor_pointer()
+        .bg(n === this.at ? "#ff9f0a" : "#ffd60acc")
+        .on_click((_e, cx) => { this.at = n; this.reveal(); cx.notify(); });
+    });
   }
 
   bar(t) {
