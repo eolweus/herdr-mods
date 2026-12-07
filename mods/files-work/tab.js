@@ -35,6 +35,7 @@ export class FileTab {
     this.add({ path: p.path, on: p.machine ?? null, line: p.line ?? null, layer: p.layer, chat: p.chat, highlight: p.highlight });
     // A mod pane isn't told its id; a new tab is focused, so the focused unclaimed files-work pane is this one.
     cx.timer.every(300, (cx) => {
+      if (Date.now() < (this.claimUntil ?? 0)) this.claim();
       const cur = this.current();
       if (cur?.preview.pending || cur?.preview.layer?.pending) cx.notify();
       // Focusing the editor scrolls the selected line into view.
@@ -61,8 +62,9 @@ export class FileTab {
     cx.spawn(async () => {
       for (;;) {
         const c = await nextCommand();
+        // Herdr sends "focus" for pane.go before it hands over the keyboard, so the claim is repeated for a moment.
+        if (c === "focus" && this.pane) { this.claimUntil = Date.now() + 1000; this.claim(); continue; }
         if (!this.pane || focused()?.pane !== this.pane) continue;
-        if (c === "focus") this.handle.focus();
         if (c === "nvim") this.nvim();
         else if (c === "find") this.find();
         else if (c === "next-ref" || c === "prev-ref") this.step(c === "next-ref" ? 1 : -1, this.cx);
@@ -70,6 +72,11 @@ export class FileTab {
         else if (c === "show-ref") this.revealHighlight(this.current()?.preview);
       }
     });
+  }
+
+  claim() {
+    if (this.current()?.preview.kind === "text" || this.handle.is_focused()) return;
+    if (panes().find((x) => x.pane === this.pane)?.tab === focused()?.tab) this.handle.focus();
   }
 
   current() {
