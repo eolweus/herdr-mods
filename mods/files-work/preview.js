@@ -254,15 +254,26 @@ ls "$2"`;
     const pages = v_flex().flex_none().when(!wide, (el) => el.w_full()).p(14).gap(10).items_center()
       .children(this.pages.map((p, i) => div().relative().w(w).h(w * p.aspect).flex_none()
         .child(image(p.path).size_full())
-        .children(pdfMarks(this.layer, i + 1, w, w * p.aspect, t, (id, cx) => this.select(id, cx)))))
+        .children(pdfMarks(this.layer, i + 1, w, w * p.aspect, t, (id, cx) => this.select(id, cx)))
+        .children(this.finder?.marks(i + 1, w, w * p.aspect, t) ?? [])))
       .when(Boolean(this.onePage), (el) => el.child(note("Only the first page: install poppler (pdftoppm) for the rest")))
       .when(Boolean(this.truncated), (el) => el.child(note("Showing the first 300 pages")));
-    return v_flex().id("pdf-pages").flex_1().min_h(0).bg(t.hover).relative().track_scroll(this.scroll).overflow_y_scrollbar()
+    const area = v_flex().id("pdf-pages").flex_1().min_h(0).bg(t.hover).relative().track_scroll(this.scroll).overflow_y_scrollbar()
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) > 2) { this.width = size.width; cx.notify(); }
       })
       .child(wide ? div().id("pdf-wide").w_full().flex_none().overflow_x_scrollbar().child(pages) : pages)
       .when(marker !== null, (el) => el.child(div().absolute().left(0).top(marker).w(1).h(1)));
+    return this.finder?.open ? v_flex().flex_1().min_h(0).child(this.finder.bar(t)).child(area) : area;
+  }
+
+  // Scrolls a box on a page (fractions of the page, as search hits and highlights have) into view.
+  revealRect(r) {
+    if (!this.pages?.length || r.page > this.pages.length) return;
+    const w = Math.max(120, Math.min((this.width || 520) - 28, 900) * this.zoom);
+    let y = 14;
+    for (let i = 0; i < r.page - 1; i++) y += w * this.pages[i].aspect + 10;
+    this.pending = { y: y + r.y * w * this.pages[r.page - 1].aspect, tries: 12 };
   }
 
   // A plain scroll area can't be set to an offset, so a 1px child is placed where revealing it

@@ -2,6 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { focused, machines, nextCommand, notify, openOverlay, panes, pickFiles, run, setShared, shared, spaces, theme, window } from "herdr";
 import { Preview } from "./preview.js";
+import { PdfFind } from "./find.js";
 import { strip } from "./layer.js";
 
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -61,6 +62,7 @@ export class FileTab {
         const c = await nextCommand();
         if (!this.pane || focused()?.pane !== this.pane) continue;
         if (c === "nvim") this.nvim();
+        else if (c === "find") this.find();
         else if (c === "next-ref" || c === "prev-ref") this.step(c === "next-ref" ? 1 : -1, this.cx);
         else if (c === "quote-ref") this.quoteHighlight(this.current()?.preview, this.cx);
         else if (c === "show-ref") this.revealHighlight(this.current()?.preview);
@@ -70,6 +72,13 @@ export class FileTab {
 
   current() {
     return this.files[this.at] ?? null;
+  }
+
+  find() {
+    const p = this.current()?.preview;
+    if (p?.kind !== "pdf") return;
+    p.finder ??= new PdfFind(p, this.cx);
+    p.finder.show(this.cx);
   }
 
   // Focusing a pane shows its tab, so only panes in the tab on screen take focus.
