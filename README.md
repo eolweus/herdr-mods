@@ -16,7 +16,7 @@ The script links each mod into `~/.config/herdr-app/mods` (or `$HERDR_APP_HOME/m
 Some mods need other tools:
 
 - **nvim sidebar** and **lazygit sidebar**: `nvim` and `lazygit` on your PATH.
-- **Files** renders PDFs with poppler's `pdftoppm` (`brew install poppler`).
+- **Files** renders PDFs with poppler's `pdftoppm` (`brew install poppler`). Its highlight view shows what Claude marked with [docmark](docmark), an MCP server in this repo that you install with `claude mcp add` (see its README).
 - **Spaces and agents** shows board handoffs when [herdr-chat](https://github.com/eolweus/herdr-chat) is running; without it the handoff section stays empty.
 - **Machines** and **Scheduler** reach other machines you've added to Herdr over ssh.
 

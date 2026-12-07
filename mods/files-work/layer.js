@@ -3,7 +3,7 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { readTextFile } from "herdr";
 
 // A docmark layer: highlights an agent made in this file, kept in a JSON file the docmark MCP server
-// rewrites whole (see ~/projects/docmark/README.md). Read from the file's machine; the viewer's tab polls it.
+// rewrites whole (see docmark/README.md in this repo). Read from the file's machine; the viewer's tab polls it.
 const PALETTE = ["ansi3", "ansi4", "ansi2", "ansi5", "ansi6", "ansi1"];
 const FOLD = { ø: "o", æ: "ae", œ: "oe", ß: "ss", đ: "d", ł: "l", þ: "th", ð: "d" };
 const sig = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[øæœßđłþð]/g, (c) => FOLD[c]).replace(/[^\p{L}\p{N}]/gu, "");
