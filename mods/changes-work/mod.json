@@ -1,1 +1,5 @@
-{ "place": "none" }
+{
+  "place": "none",
+  "title": "Changes",
+  "description": "Herdr's Changes panel: the git diff of the focused folder with a commit box. A Claude chat can point it at one of the repos it changed."
+}
