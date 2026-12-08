@@ -3,7 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, layout, layouts, machines, notify, run, shared, theme } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
-import { allDone, featureRows, pending, readFeatures } from "./features.js";
+import { allDone, featureRows, featureToolbar, pending, readFeatures } from "./features.js";
 
 // Mod exec and remote shells start without the user's PATH.
 const HERDR = 'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" herdr';
@@ -74,6 +74,7 @@ export default class Plugins extends View {
     this.folded = new Set(["builtin", "parts"]);
     this.wasShown = false;
     this.features = [];
+    this.picked = new Set();
   }
 
   async loadLocal() {
@@ -301,7 +302,7 @@ export default class Plugins extends View {
       .when(!main, (el) => el.border_1().border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.selected)))
       .on_click((_e, cx) => { click(); cx.notify(); }).child(label);
     return this.section("features", "New in Claude Code", `${left.length} to review`,
-      [...featureRows(this.features, t, button),
+      [featureToolbar(this.features, t, button, this.picked), ...featureRows(this.features, t, button, this.picked),
         h_flex().px(12).pt(4).child(div().id("features-all-done").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { allDone(this.features); cx.notify(); }).child("Mark all reviewed"))], t);
   }
