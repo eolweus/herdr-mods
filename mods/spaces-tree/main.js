@@ -983,7 +983,7 @@ export default class Spaces extends View {
             ? div().w(13).flex_none().text_size(14).font_bold().text_color(kindColor({ kind: "standalone" })).child("⤷")
             : svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
           .child(v_flex().flex_1().min_w(0).gap(1)
-            .child(div().id(`space-name-${w.id}`).min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground)
+            .child(div().id(`space-name-${w.id}`).min_w(0).truncate().text_size(14).text_color(t.foreground)
               .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
               .child(label))
             .when(Boolean(sub), el => el.child(sub)))
