@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { focused, layout, panes, run, shared, theme } from "herdr";
+import { focused, home, layout, panes, readTextFile, run, shared, theme } from "herdr";
 
 const VIEWS = [["needs-view", "Needs you", "bell"], ["machines-view", "Machines", "server"], ["scheduler-view", "Scheduler", "clock"], ["artifacts-view", "Artifacts", "layers"], ["plugins-view", "Plugins", "puzzle"]];
 
@@ -19,11 +19,23 @@ function waiting() {
   return ps + (shared("handoffs") ?? []).filter((h) => h.status === "blocked").length;
 }
 
+// The Plugins page lists these; its tab counts the ones not reviewed yet.
+async function newFeatures() {
+  try {
+    const list = JSON.parse((await readTextFile(`${home()}/.local/state/herdr-claude/claude-code-features/features.json`)) ?? "[]");
+    return list.map((f) => f.id);
+  } catch { return []; }
+}
+
 const show = (id) => run("layout.select", { stack: "work-stack", child: id });
 
 export default class SidebarNav extends View {
   init(_props, cx) {
+    this.features = [];
+    const load = (cx) => cx.spawn(async (cx) => { this.features = await newFeatures(); cx.notify(); });
+    load(cx);
     cx.timer.every(1000, (cx) => cx.notify());
+    cx.timer.every(60000, load);
   }
 
   render() {
@@ -37,6 +49,8 @@ export default class SidebarNav extends View {
     this.where = where;
 
     const count = waiting();
+    const reviewed = new Set(shared("claude-features:reviewed") ?? []);
+    const counts = { "needs-view": [count, t.blocked], "plugins-view": [this.features.filter((id) => !reviewed.has(id)).length, t.accent] };
     return v_flex().size_full().px(8).pt(8).gap(3).bg(t.chrome)
       .children(VIEWS.map(([id, label, icon]) => {
         const on = id === active;
@@ -48,8 +62,9 @@ export default class SidebarNav extends View {
           .on_click(() => show(on ? "work" : id))
           .child(svg(`mods/sidebar-nav/${icon}.svg`).size(18))
           .when(!narrow, (el) => el.child(div().flex_1().child(label)))
-          .when(id === "needs-view" && count > 0 && !narrow, (el) => el.child(div().flex_none().min_w(18).h(18).px(5).rounded(9).bg(t.blocked)
-            .text_size(11).font_semibold().text_color(t.background).flex().items_center().justify_center().child(String(count))));
+          .when(counts[id]?.[0] > 0 && !narrow, (el) => el.child(div().flex_none().min_w(18).h(18).px(5).rounded(9).bg(counts[id][1])
+            .text_size(11).font_semibold().text_color(t.background).flex().items_center().justify_center().child(String(counts[id][0]))))
+          .when(counts[id]?.[0] > 0 && narrow, (el) => el.relative().child(div().absolute().top(6).right(6).size(7).rounded(4).bg(counts[id][1])));
       }));
   }
 }
