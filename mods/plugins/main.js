@@ -296,8 +296,10 @@ export default class Plugins extends View {
   featuresSection(t) {
     const left = pending(this.features);
     if (!left.length) return null;
-    const button = (id, label, tip, click) => div().id(id).px(10).py(3).rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
-      .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip(tip).on_click((_e, cx) => { click(); cx.notify(); }).child(label);
+    const button = (id, label, tip, click, main) => div().id(id).px(12).py(4).rounded(6).text_size(12).font_medium().cursor_pointer().tooltip(tip)
+      .when(Boolean(main), (el) => el.bg(t.accent).text_color(t.accent_foreground ?? "#ffffff").hover((s) => s.opacity(0.85)))
+      .when(!main, (el) => el.border_1().border_color(t.border).text_color(t.foreground).hover((s) => s.bg(t.selected)))
+      .on_click((_e, cx) => { click(); cx.notify(); }).child(label);
     return this.section("features", "New in Claude Code", `${left.length} to review`,
       [...featureRows(this.features, t, button),
         h_flex().px(12).pt(4).child(div().id("features-all-done").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
