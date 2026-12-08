@@ -22,7 +22,7 @@ Before writing any code, look at what's already there: herdr-chat in this folder
 
 ${items}`;
   done(list.map((f) => f.id));
-  run("tab.new", { name: list.length === 1 ? list[0].title.replace(/\`/g, "").slice(0, 40) : "Claude features", mod: "herdr-chat", props: { cwd: `${home()}/projects/herdr-chat`, draft } });
+  run("tab.new", { name: list.length === 1 ? list[0].title.replace(/\`/g, "").slice(0, 40) : "Claude features", mod: "herdr-chat", props: { cwd: `${home()}/projects/herdr-chat`, draft, key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` } });
   run("layout.select", { stack: "work-stack", child: "work" });
 }
 
