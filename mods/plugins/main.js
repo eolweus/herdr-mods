@@ -3,6 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, layout, layouts, machines, notify, run, shared, theme } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
+import { allDone, featureRows, pending, readFeatures } from "./features.js";
 
 // Mod exec and remote shells start without the user's PATH.
 const HERDR = 'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" herdr';
@@ -72,6 +73,7 @@ export default class Plugins extends View {
     this.busy = new Set();
     this.folded = new Set(["builtin", "parts"]);
     this.wasShown = false;
+    this.features = [];
   }
 
   async loadLocal() {
@@ -117,6 +119,7 @@ export default class Plugins extends View {
   }
 
   refresh(cx) {
+    cx.spawn(async (cx) => { this.features = await readFeatures(); cx.notify(); });
     cx.spawn(async (cx) => { await this.loadLocal().catch((e) => notify({ title: "Couldn't list mods", body: String(e), level: "error" })); cx.notify(); });
     for (const m of machines()) this.loadMachine(m, cx);
   }
@@ -290,6 +293,17 @@ export default class Plugins extends View {
     return this.gallery("plugins", "Terminal Herdr plugins", extra, cards, t);
   }
 
+  featuresSection(t) {
+    const left = pending(this.features);
+    if (!left.length) return null;
+    const button = (id, label, tip, click) => div().id(id).px(10).py(3).rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.foreground)
+      .cursor_pointer().hover((s) => s.bg(t.selected)).tooltip(tip).on_click((_e, cx) => { click(); cx.notify(); }).child(label);
+    return this.section("features", "New in Claude Code", `${left.length} to review`,
+      [...featureRows(this.features, t, button),
+        h_flex().px(12).pt(4).child(div().id("features-all-done").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { allDone(this.features); cx.notify(); }).child("Mark all reviewed"))], t);
+  }
+
   layoutsSection(t) {
     const current = shared("layout");
     const names = [...layouts().map((n) => ({ name: n, enabled: true })), ...this.disabledLayouts.map((n) => ({ name: n, enabled: false }))];
@@ -336,6 +350,7 @@ export default class Plugins extends View {
     if (visible && !checking()) for (const m of machines()) if (!this.plugins[m.name ?? ""] && !this.pluginErrors[m.name ?? ""]) this.loadMachine(m, cx);
     this.wasShown = visible;
     const t = theme();
+    const features = this.featuresSection(t);
     return v_flex().size_full().min_h(0).bg(t.canvas)
       .child(h_flex().h(42).flex_none().px(20).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Plugins"))
@@ -345,6 +360,7 @@ export default class Plugins extends View {
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.refresh(cx)).child("Refresh")))
       .child(div().id("plugins-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .child(v_flex().gap(28).p(20)
+          .when(Boolean(features), (el) => el.child(v_flex().max_w(900).child(features)))
           .child(this.modCards(t))
           .child(this.pluginCards(t))
           .child(v_flex().gap(16).max_w(900)
