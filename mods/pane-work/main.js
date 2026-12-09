@@ -6,7 +6,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared, terminals, machines } from "herdr";
+import { panes, props, run, theme, home, layout, shared, setShared, terminals, machines, nextCommand, notify } from "herdr";
 
 // Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
 function paneMachine(p) {
@@ -57,8 +57,45 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
+const ZEN = ["sidebar", "tabs", "panel", "status"];
+// Every shown header gets the command; module state is shared by them, so only the first acts.
+let zenAt = 0;
+
+function findNode(node, id) {
+  if (!node) return null;
+  if (node.id === id) return node;
+  for (const c of node.children ?? []) {
+    const f = findNode(c, id);
+    if (f) return f;
+  }
+  return null;
+}
+
+function zen() {
+  if (Date.now() - zenAt < 500) return;
+  zenAt = Date.now();
+  const hid = shared("pane-work.zen");
+  try {
+    if (hid?.length) {
+      for (const id of hid) run("layout.show", { id });
+      setShared("pane-work.zen", null);
+    } else {
+      const shown = ZEN.filter((id) => { const n = findNode(layout(), id); return n && !n.hidden; });
+      for (const id of shown) run("layout.hide", { id });
+      setShared("pane-work.zen", shown);
+    }
+  } catch (e) {
+    notify({ title: "Zen mode", body: String(e?.message ?? e), level: "error" });
+  }
+}
+
 export default class Pane extends View {
-  init() { this.hovered = false; }
+  init(_props, cx) {
+    this.hovered = false;
+    cx.spawn(async () => {
+      for (;;) if ((await nextCommand()) === "zen") zen();
+    });
+  }
 
   me() {
     return panes().find((p) => p.pane === props()?.pane);
