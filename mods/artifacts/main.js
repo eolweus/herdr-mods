@@ -3,7 +3,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, layout, machines, notify, openOverlay, props, run, setShared, shared, theme } from "herdr";
 import {
   HTML, LISTEN, capture, freePort, hash, installService, investigate, launch, runStop, stopProcs, systemctl, unitStates, loadRegistry, openInChrome, parseHtml, parseListeners,
-  probe, reach, reachable, running, sh, slug, stop, updateRegistry, urlFor,
+  machineIp, probe, reach, reachable, running, sh, slug, stop, updateRegistry, urlFor,
 } from "./data.js";
 
 const EVERY_MS = 10000;
@@ -277,6 +277,18 @@ export default class Artifacts extends View {
     this.busy(key, cx, async () => openInChrome((await reach(machine, port, this.live)) + (path ?? "/")));
   }
 
+  copyUrl(machine, port, path, key, cx) {
+    this.busy(`copy:${key}`, cx, async () => {
+      const url = urlFor(await machineIp(machine), port, path ?? "/");
+      cx.write_to_clipboard(url);
+      notify({ title: "Copied", body: url });
+    });
+  }
+
+  copyButton(machine, port, path, key, t) {
+    return this.button(`copy-${key}`, this.pending.has(`copy:${key}`) ? "spinner" : "link", "Copy URL", (cx) => this.copyUrl(machine, port, path, key, cx), t);
+  }
+
   // Local files open straight in Chrome; another machine's folder gets a static server first.
   openHtml(item, cx) {
     if (!item.machine) return void openInChrome(item.main);
@@ -436,6 +448,7 @@ export default class Artifacts extends View {
     ].filter(Boolean);
     const buttons = [
       port && this.button(`open-${app.id}`, "external", "Open", (cx) => this.open(app.machine, port, app.path, app.id, cx), t, "accent"),
+      port && this.copyButton(app.machine, port, app.path, app.id, t),
       r && this.button(`logs-${app.id}`, "logs", "Logs", () => run("terminal.peek", { terminal: r.address }), t),
       this.button(`edit-${app.id}`, "pencil", "Edit", () => this.edit("app", app), t),
       deleting
@@ -469,6 +482,7 @@ export default class Artifacts extends View {
     ].filter(Boolean);
     const buttons = [
       p.http.length > 0 && this.button(`dopen-${p.id}`, this.pending.has(p.id) ? "spinner" : "external", "Open", (cx) => this.open(p.machine, p.http[0], "/", p.id, cx), t),
+      p.http.length > 0 && this.copyButton(p.machine, p.http[0], "/", p.id, t),
       this.button(`dsave-${p.id}`, looking ? "spinner" : "sparkle", looking ? "Working it out…" : "Save as app", (cx) => { if (!looking) this.save(p, cx); }, t, "accent"),
     ].filter(Boolean);
     return this.card(`disc-${p.id}`, {
@@ -506,6 +520,7 @@ export default class Artifacts extends View {
     const more = item.files.length > 1 ? [this.badge(`+${item.files.length - 1} more file${item.files.length > 2 ? "s" : ""}`, t)] : [];
     const buttons = [
       this.button(`hopen-${item.id}`, busy ? "spinner" : "external", "Open", (cx) => this.openHtml(item, cx), t, "accent"),
+      r && this.copyButton(item.machine, r.port, `/${item.main.split("/").pop()}`, item.id, t),
       r && this.button(`hstop-${item.id}`, "pause", "Stop server", (cx) => this.stopIt(r, item.id, cx), t),
     ].filter(Boolean);
     return this.card(`html-${item.id}`, {

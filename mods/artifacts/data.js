@@ -218,6 +218,21 @@ WantedBy=default.target
   return `herdr-app-${app.id}.service`;
 }
 
+const IP = `if [ "$(uname)" = Darwin ]; then ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')"
+else ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}'; fi`;
+const ips = new Map();
+
+// The machine's address on its default route, so the URL works from other computers.
+export function machineIp(machine) {
+  const k = machine ?? "";
+  if (!ips.has(k)) ips.set(k, sh(IP, [], machine, 10000).then((r) => {
+    const ip = r.stdout.trim();
+    if (!ip) { ips.delete(k); throw new Error(`couldn't find the IP address of ${machine ?? "this Mac"}`); }
+    return ip;
+  }, (e) => { ips.delete(k); throw e; }));
+  return ips.get(k);
+}
+
 export const urlFor = (machine, port, path = "/") => `http://${machine ?? "localhost"}:${port}${path.startsWith("/") ? path : `/${path}`}`;
 export const openInChrome = (target) => exec("open", ["-a", "Google Chrome", target]);
 
