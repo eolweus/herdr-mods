@@ -57,7 +57,7 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
-const ZEN = ["sidebar", "tabs", "panel", "status"];
+const ZEN = ["sidebar", "panel", "status"];
 // Every shown header gets the command; module state is shared by them, so only the first acts.
 let zenAt = 0;
 
