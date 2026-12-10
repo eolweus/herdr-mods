@@ -133,6 +133,7 @@ export default class Pane extends View {
     // Over ssh, the live folder is this end's, not the remote shell's.
     const away = !chat && machine !== (pane.includes("/") ? pane.split("/")[0] : null);
     const mc = (shared("machine.colors") ?? {})[machine ?? "local"];
+    const resizing = shared("resize-mode.pane") === pane;
     return div().size_full().bg(t.background).child(h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -143,6 +144,7 @@ export default class Pane extends View {
       .when(bottom, el => el.border_t(1))
       .when(!bottom, el => el.border_b(1))
       .border_color(mc ? mc + "88" : t.border)
+      .when(resizing, el => el.bg("#ff9f0a40").border_color("#ff9f0a"))
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
@@ -150,6 +152,7 @@ export default class Pane extends View {
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .when(Boolean(session), el => el.child(div().flex_initial().min_w(40).truncate().text_color(t.muted).child(session)))
       .child(div().flex_1().truncate().text_color(t.dim).child(chat ? chat.folder ?? "" : away ? "" : folder(p.cwd)))
+      .when(resizing, el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg("#ff9f0a").text_size(10.5).font_semibold().text_color("#ffffff").child("Resizing")))
       .when(Boolean(mc), el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(mc + "26").text_size(10.5).font_semibold().text_color(mc).child(machine ?? "this computer")))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().px(6).h(18).gap(4).items_center().rounded(5)
         .bg(t.accent + "26").text_size(10.5).font_semibold().text_color(t.accent).cursor_pointer().hover(s => s.bg(t.accent + "40"))

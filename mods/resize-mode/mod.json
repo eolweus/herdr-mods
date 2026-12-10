@@ -3,11 +3,18 @@
   "title": "Resize panes",
   "overlay": {
     "kind": "popup",
-    "width": 300,
-    "height": 76
+    "width": 440,
+    "height": 108
   },
   "description": "Cmd+Option+R resizes the focused pane from the keyboard: h/j/k/l or the arrows move its border, Shift for bigger steps, Esc or Enter when done.",
   "palette": [
-    { "title": "Resize panes", "command": "mod.open", "args": { "name": "resize-mode" }, "words": "resize pane split size hjkl" }
+    {
+      "title": "Resize panes",
+      "command": "mod.open",
+      "args": {
+        "name": "resize-mode"
+      },
+      "words": "resize pane split size hjkl"
+    }
   ]
 }
