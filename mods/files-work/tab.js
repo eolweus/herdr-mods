@@ -6,7 +6,7 @@ import { PdfFind } from "./find.js";
 import { strip } from "./layer.js";
 
 // What another chat runs to read a doc; herdr-chat turns the pasted line into a pill.
-const READER = "~/dotfiles/bin/herdr-ref";
+const READER = "herdr-ref";
 export function docRef(path, machine, line) {
   const m = machine ?? "mac", name = path.split("/").pop().replace(/["\\]/g, "\\$&");
   const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");

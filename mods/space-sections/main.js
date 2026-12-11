@@ -43,7 +43,7 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-const READER = "~/dotfiles/bin/herdr-ref";
+const READER = "herdr-ref";
 const tilde = (f) => (f ?? "").replace(/^\/(Users|home)\/[^/]+/, "~");
 const spaceOf = (pane) => {
   const tab = panes().find((x) => x.pane === pane)?.tab;
