@@ -575,7 +575,7 @@ export default class Spaces extends View {
     setShared("space.companions", map);
   }
 
-  // Spaces opened for another space: Mac companions, and standalone handoffs' spaces under the sender's.
+  // Spaces opened for another space: Mac companions. A standalone handoff's space stands on its own.
   childSpaces() {
     const out = new Map(Object.entries(shared("space.companions") ?? {}).map(([id, up]) => [id, { up, kind: "companion" }]));
     this.ownSpace = new Set();
@@ -587,7 +587,6 @@ export default class Spaces extends View {
       const up = spaceOf(this.handoffs.parent(h, ps)?.pane);
       if (!id || id === up) continue;
       this.ownSpace.add(h.key);
-      if (up) out.set(id, { up, kind: "handoff" });
     }
     return out;
   }
@@ -979,9 +978,7 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(companion === "handoff"
-            ? div().w(13).flex_none().text_size(14).font_bold().text_color(kindColor({ kind: "standalone" })).child("⤷")
-            : svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(22).child(svg(`mods/workspace-chrome/${companion ? "monitor" : "branch"}.svg`).size(13).flex_none().text_color(t.dim)))
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(div().id(`space-name-${w.id}`).min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground)
               .when(Boolean(solo), el => el.tooltip(`${w.name} · ${solo.program?.name ?? "agent"}`))
