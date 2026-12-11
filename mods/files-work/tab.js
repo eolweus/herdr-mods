@@ -5,6 +5,14 @@ import { Preview } from "./preview.js";
 import { PdfFind } from "./find.js";
 import { strip } from "./layer.js";
 
+// What another chat runs to read a doc; herdr-chat turns the pasted line into a pill.
+const READER = "~/dotfiles/bin/herdr-ref";
+export function docRef(path, machine, line) {
+  const m = machine ?? "mac", name = path.split("/").pop().replace(/["\\]/g, "\\$&");
+  const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: ${READER} doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
+}
+
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 const claimed = (globalThis[Symbol.for("files-work.panes")] ??= new Set());
 const same = (a, b) => a.path === b.path && (a.on ?? null) === (b.on ?? null);
@@ -212,7 +220,7 @@ export class FileTab {
 
   // Like a chat reply: a settled selection shows a bar; it outlives the selection briefly so it can be pressed.
   selected(p, sel, cx) {
-    if (sel?.position && this.chatPane(p)) {
+    if (sel?.position) {
       const line = sel.start != null && p.text !== undefined ? p.text.slice(0, sel.start).split("\n").length : null;
       this.sel = { text: sel.text, line, x: sel.position.x - (this.origin?.x ?? 0), y: sel.position.y - (this.origin?.y ?? 0) };
     } else if (this.sel && !this.sel.pressed) {
@@ -228,9 +236,33 @@ export class FileTab {
     return h_flex().id("doc-selection-bar").absolute().left(left).top(s.y + 10).p(3).gap(2).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
       .on_mouse_down("left", (_e, cx) => { s.pressed = true; cx.stop_propagation(); })
       .on_mouse_down_out((_e, cx) => { if (this.sel === s && s.pressed) { this.sel = null; cx.notify(); } })
-      .child(div().id("doc-sel-quote").px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
-        .hover((st) => st.bg(t.hover)).tooltip("Quote this in the chat's next message, with a reply of its own")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.quote(s.text, { line: s.line }, cx); }).child("Quote in chat"));
+      .when(Boolean(this.chatPane(this.current()?.preview)), (el) => el.child(this.barButton("doc-sel-quote", "Quote in chat", "Quote this in the chat's next message, with a reply of its own", t,
+        (cx) => this.quote(s.text, { line: s.line }, cx))))
+      .child(this.barButton("doc-sel-ref", "Copy reference", "Copy a reference to this spot that a chat can read; it pastes as a pill", t, (cx) => this.copyRef(s.line, cx)));
+  }
+
+  barButton(id, label, tip, t, fn) {
+    return div().id(id).px(9).py(4).rounded(6).cursor_pointer().text_size(12).text_color(t.foreground)
+      .hover((st) => st.bg(t.hover)).tooltip(tip).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }).child(label);
+  }
+
+  copyRef(line, cx) {
+    const f = this.current();
+    this.sel = null;
+    this.menu = null;
+    if (f) cx.write_to_clipboard(docRef(f.path, f.on, line));
+    notify({ title: "Reference copied", body: f ? `${f.path.split("/").pop()}${line ? `:${line}` : ""}` : "", level: "success" });
+    cx.notify();
+  }
+
+  // Right-click anywhere in the doc: a reference to it, at the selection's line when there is one.
+  docMenu(t) {
+    const m = this.menu;
+    const left = Math.max(8, Math.min(m.x, (this.width ?? 400) - 150));
+    return h_flex().id("doc-menu").absolute().left(left).top(m.y).p(3).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down_out((_e, cx) => { if (this.menu === m) { this.menu = null; cx.notify(); } })
+      .child(this.barButton("doc-menu-ref", "Copy reference", "Copy a reference to this doc that a chat can read; it pastes as a pill", t, (cx) => this.copyRef(m.line, cx)));
   }
 
   quoteHighlight(p, cx) {
@@ -375,6 +407,11 @@ export class FileTab {
         if (this.pane && focused()?.pane !== this.pane) run("pane.focus", { pane: this.pane });
         if (p.kind !== "text") this.handle.focus();
       }).size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      .on_mouse_down("right", (e, cx) => {
+        const o = this.origin ?? { x: 0, y: 0 };
+        this.menu = { x: e.position.x - o.x, y: e.position.y - o.y, line: this.sel?.line ?? null };
+        cx.notify();
+      })
       .on_mouse_move((e) => { this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; })
       .on_size_change((size) => { this.width = size.width; })
       .child(this.tabs(t))
@@ -407,7 +444,8 @@ export class FileTab {
         ] : []));
       })
       .child(p.body(t))
-      .when(Boolean(this.sel), (el) => el.child(this.selectionBar(t)));
+      .when(Boolean(this.sel), (el) => el.child(this.selectionBar(t)))
+      .when(Boolean(this.menu), (el) => el.child(this.docMenu(t)));
   }
 
   close() {

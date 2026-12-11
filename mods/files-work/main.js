@@ -3,7 +3,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, theme, window, props, run, notify, setShared, shared } from "herdr";
 import { Preview, pruneCache } from "./preview.js";
-import { FileTab, openInViewer } from "./tab.js";
+import { FileTab, docRef, openInViewer } from "./tab.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -254,10 +254,14 @@ export default class Files extends View {
   fileMenu(path, depth, t) {
     const choice = (id, label, click) => div().id(id).px(8).h(22).flex().items_center().rounded(5).border_1().border_color(t.border)
       .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => { this.menuFor = null; click(); cx.notify(); }).child(label);
+      .on_click((_e, cx) => { this.menuFor = null; click(cx); cx.notify(); }).child(label);
     return h_flex().id(`file-menu-${path}`).flex_none().pl(8 + depth * 18 + 19).py(3).gap(6)
       .child(choice(`attach-${path}`, "Attach to chat", () => this.attach(path)))
-      .child(choice(`viewer-${path}`, "Open in viewer", () => this.openTab(path)));
+      .child(choice(`viewer-${path}`, "Open in viewer", () => this.openTab(path)))
+      .child(choice(`ref-${path}`, "Copy reference", (cx) => {
+        cx.write_to_clipboard(docRef(`${this.root}/${path}`, this.on));
+        notify({ title: "Reference copied", body: path.split("/").pop(), level: "success" });
+      }));
   }
 
   // herdr-chat keeps a chat's related docs; it picks requests for its pane off "herdr-chat:attach".
