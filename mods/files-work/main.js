@@ -242,8 +242,8 @@ export default class Files extends View {
   show(path, cx) {
     this.preview?.release(); this.preview = null; this.file = path;
     if (path && cx) this.preview = new Preview(`${this.root}/${path}`, this.on, cx);
-    if (this.preview) this.preview.onOpen = (f) => openInViewer({ path: f.path, machine: f.on, anchor: f.anchor })
-      || run("tab.new", { name: f.path.split("/").pop(), mod: "files-work", props: { path: f.path, machine: f.on } });
+    if (this.preview) this.preview.onOpen = (f) => openInViewer({ path: f.path, machine: f.on, anchor: f.anchor, line: f.line ?? null })
+      || run("tab.new", { name: f.path.split("/").pop(), mod: "files-work", props: { path: f.path, machine: f.on, line: f.line ?? null } });
   }
 
   openTab(path) {

@@ -3,7 +3,7 @@ import { v_flex, Editor, EditorState, ScrollHandle, TextView } from "gpui-base";
 import { appHome, exec, readTextFile, settings, theme, window } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
-import { Layer, markdownBody, pdfMarks, pdfY, splitBlocks } from "./layer.js";
+import { Layer, markdownBody, parseDocLink, pdfMarks, pdfY, splitBlocks } from "./layer.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "ico"]);
@@ -68,6 +68,8 @@ export class Preview {
   // Web links go to the browser, #anchors scroll here, other files open beside as viewer tabs through onOpen.
   link(url, cx) {
     if (/^(https?|mailto):/i.test(url)) return cx.open_url(url);
+    const doc = parseDocLink(url);
+    if (doc) return this.onOpen?.(doc);
     const raw = url.replace(/^file:\/\//, ""), hash = raw.indexOf("#");
     const target = decodeURIComponent(hash >= 0 ? raw.slice(0, hash) : raw), anchor = hash >= 0 ? decodeURIComponent(raw.slice(hash + 1)) : null;
     const dir = this.path.slice(0, this.path.lastIndexOf("/"));

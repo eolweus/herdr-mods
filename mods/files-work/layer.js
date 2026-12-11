@@ -154,6 +154,17 @@ export function badge(h, t, on) {
     .bg(tint(t, h, on ? "ff" : "99")).text_color(t.background).child(String(h.n));
 }
 
+// A pasted doc reference (tab.js docRef) reads as a link by the file's name; offsets shift, so only where nothing is highlighted.
+const DOC_REF = /Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)/g;
+const linkDocRefs = (md) => md.replace(DOC_REF, (_m, name, where, target) =>
+  `[${name.replace(/\\(.)/g, "$1").replace(/[[\]]/g, "\\$&")}](herdr-doc:${encodeURIComponent(target)} "${where.replace(/"/g, "'")}")`);
+
+export function parseDocLink(url) {
+  if (!url.startsWith("herdr-doc:")) return null;
+  const m = decodeURIComponent(url.slice(10)).match(/^([^:]+):(.*?)(?::(\d+))?$/);
+  return m && { path: decodeURIComponent(m[2]), on: m[1] === "mac" ? null : m[1], line: m[3] ? Number(m[3]) : null };
+}
+
 // Rendered Markdown as one TextView per block, with highlights painted and notes after the block they end in.
 export function markdownBody(id, text, layer, t, scroll, select, onSelect, onLink = null) {
   layer.check(text);
@@ -167,7 +178,7 @@ export function markdownBody(id, text, layer, t, scroll, select, onSelect, onLin
     layer.childOf[i] = children.length;
     for (const h of mine) if (h.start >= b.start) h.block = i;
     const view = mine.reduce((el, h) => el.highlight_range(Math.max(h.start, b.start) - b.start, Math.min(h.end, b.end) - b.start, tint(t, h, h === cur ? "88" : "3a")),
-      TextView.markdown(`${id}:${i}:${b.start}`, text.slice(b.start, b.end)).selectable(true).text_size(14).w_full()
+      TextView.markdown(`${id}:${i}:${b.start}`, mine.length ? text.slice(b.start, b.end) : linkDocRefs(text.slice(b.start, b.end))).selectable(true).text_size(14).w_full()
         .on_selection_change((sel, cx) => onSelect(sel, b.start, cx)).map((el) => (onLink ? el.on_link_click(onLink) : el)));
     children.push(div().w_full().max_w(760).pb(12).child(view));
     const notes = mine.filter((h) => h.end <= b.end && h.note);
