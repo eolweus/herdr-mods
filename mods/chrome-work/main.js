@@ -33,12 +33,15 @@ function here() {
 const keyOf = (l) => (l.view !== "work" ? l.view : `${l.space}/${l.tab}`);
 const exists = (l) => l.view !== "work" || spaces().some((s) => s.id === l.space && s.tabs.some((t) => t.id === l.tab));
 const MAX = 100;
+// Places passed through on the way somewhere stay out of history; herdr-chat's VIEW_MS is the same.
+const DWELL_MS = 2000;
 
 export default class ChromeWork extends View {
   init(_props, cx) {
     this.stack = [];
     this.at = -1;
     this.going = null;
+    this.seen = null;
     if (checking()) return;
     cx.timer.every(250, (cx) => this.record(cx));
     cx.spawn(async (cx) => {
@@ -58,13 +61,19 @@ export default class ChromeWork extends View {
       this.going = null;
     }
     const cur = this.stack[this.at];
-    if (cur && keyOf(cur) === keyOf(l)) { this.stack[this.at] = l; return; }
+    if (cur && keyOf(cur) === keyOf(l)) { this.stack[this.at] = l; this.seen = null; return; }
+    if (this.seen?.key !== keyOf(l)) this.seen = { key: keyOf(l), at: Date.now() };
+    if (Date.now() - this.seen.at < DWELL_MS) return;
+    this.seen = null;
     this.stack = [...this.stack.slice(0, this.at + 1), l].slice(-MAX);
     this.at = this.stack.length - 1;
     cx.notify();
   }
 
+  // Back from a place not yet in history returns to the last one that is.
   target(d) {
+    const away = this.seen && this.stack[this.at] && exists(this.stack[this.at]);
+    if (d < 0 && away) return this.at;
     for (let i = this.at + d; i >= 0 && i < this.stack.length; i += d) if (exists(this.stack[i])) return i;
     return null;
   }
@@ -74,6 +83,7 @@ export default class ChromeWork extends View {
     if (i === null) return;
     const l = this.stack[i];
     this.at = i;
+    this.seen = null;
     this.going = { key: keyOf(l), until: Date.now() + 1500 };
     if (l.view !== "work") run("layout.select", { stack: "work-stack", child: l.view });
     else {
