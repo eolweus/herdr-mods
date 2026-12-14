@@ -872,8 +872,9 @@ export default class Spaces extends View {
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); refMenu({ pane: a.pane }); })
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().child(this.agentLabel(a)))
-      .when(a.asleep, (el) => el.child(div().id(`space-agent-zzz-${a.address}`).flex_none().h(16).px(5).flex().items_center().rounded(8)
-        .bg(t.hover).text_size(10.5).text_color(t.dim).tooltip(`${a.program?.name ?? "The agent"} isn't running; it starts again when you open the chat`).child("zzz")))
+      .when(a.asleep, (el) => el.child(div().id(`space-agent-zzz-${a.address}`).flex_none().flex().items_center()
+        .tooltip(`${a.program?.name ?? "The agent"} isn't running; it starts again when you open the chat`)
+        .child(svg("mods/spaces-tree/zzz.svg").size(12).text_color(t.dim))))
       .child(this.agentStatus(t, a.status));
   }
 
