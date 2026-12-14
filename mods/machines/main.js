@@ -4,6 +4,8 @@ import { agents, appHome, checking, exec, layout, machines, panes, readTextFile,
 import { SESSIONS, STATS, agentOf, children, describe, isClaude, isShell, parseSessions, parseStats, terminalOf } from "./stats.js";
 
 const EVERY_MS = 4000;
+// herdr-chat's engine knows the hub; without herdr-chat this fails quietly and no hub is shown.
+const HUB = `curl -sf -m 5 -H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}/api/hub`;
 const SESSIONS_MS = 10000;
 
 // The same palette as space avatars; spaces-tree reads machine-colors.json into shared "machine.colors".
@@ -143,6 +145,14 @@ export default class Machines extends View {
 
   poll(cx) {
     if (!shown()) return;
+    if (!this.busy.has("hub")) {
+      this.busy.add("hub");
+      cx.spawn(async (cx) => {
+        try { this.hub = JSON.parse((await exec("sh", ["-c", HUB], { timeout: 8000 })).stdout); } catch { this.hub = null; }
+        this.busy.delete("hub");
+        cx.notify();
+      });
+    }
     for (const m of machines()) {
       if (m.layout === "unavailable" || m.temporary) continue;
       const k = this.key(m);
@@ -410,6 +420,16 @@ export default class Machines extends View {
         .child(this.cell(56, `${p.mem.toFixed(1)}%`, t, t.muted))));
   }
 
+  hubLine(m, t) {
+    const h = this.hub;
+    if (!h || h.role === "none") return null;
+    const name = m.name ?? h.machine;
+    const p = h.members?.find((x) => x.machine === name);
+    const isHub = name === h.hub;
+    const text = isHub ? "is the hub" : !p ? "not in the member list" : p.connected ? `connected to the hub · seen ${ago((Date.now() - p.lastSeen) / 1000)} ago` : p.lastSeen ? `not connected to the hub · last seen ${ago((Date.now() - p.lastSeen) / 1000)} ago` : "not connected to the hub";
+    return div().text_size(11.5).text_color(isHub || p?.connected ? t.muted : t.working).child(text);
+  }
+
   card(m, t) {
     const k = this.key(m);
     const s = this.stats[k];
@@ -425,7 +445,8 @@ export default class Machines extends View {
           .child(div().text_size(16).font_semibold().text_color(t.foreground).child(m.name ?? "This computer"))
           .child(div().size(7).rounded(4).bg(dot)))
         .child(div().text_size(12).text_color(t.dim).truncate()
-          .child(offline ? "offline" : s ? `${s.host} · ${s.os} · up ${ago(Date.now() / 1000 - s.boot)}` : err ? `unreachable: ${err}` : "reading…")));
+          .child(offline ? "offline" : s ? `${s.host} · ${s.os} · up ${ago(Date.now() / 1000 - s.boot)}` : err ? `unreachable: ${err}` : "reading…"))
+        .when(Boolean(this.hubLine(m, t)), (el) => el.child(this.hubLine(m, t))));
 
     const agentsPart = s ? (this.sessions[k]?.list.length ? this.sessionsSection(m, s, this.sessions[k], home, t) : null) ?? this.agentsSection(m, s, home, t) : null;
     const body = !s ? [] : [
@@ -448,6 +469,14 @@ export default class Machines extends View {
       .when(open, (el) => el.children(body));
   }
 
+  hubSummary() {
+    const h = this.hub;
+    if (h.role === "none") return "· no hub";
+    const up = (h.members ?? []).filter((x) => x.connected).length;
+    const where = h.hub ?? h.url?.replace(/^wss?:\/\/([^:/]+).*$/, "$1");
+    return h.role === "member" && h.state !== "connected" ? `· hub ${where}: ${h.state}` : `· hub ${where} · ${up} of ${h.members?.length ?? 0} connected`;
+  }
+
   render(cx) {
     const visible = shown();
     if (visible && !this.wasShown && !checking()) this.poll(cx);
@@ -457,7 +486,8 @@ export default class Machines extends View {
     return v_flex().size_full().min_h(0).bg(t.canvas)
       .child(h_flex().h(42).flex_none().px(20).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Machines"))
-        .child(div().text_size(12).text_color(t.dim).child(`${list.length} connected · every ${EVERY_MS / 1000}s`)))
+        .child(div().text_size(12).text_color(t.dim).child(`${list.length} connected · every ${EVERY_MS / 1000}s`))
+        .when(Boolean(this.hub), (el) => el.child(div().text_size(12).text_color(t.dim).child(this.hubSummary()))))
       .child(div().id("machines-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .child(h_flex().flex_wrap().items_start().gap(16).p(16)
           .children(list.map((m) => this.card(m, t)))));
