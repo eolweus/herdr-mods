@@ -122,7 +122,7 @@ function chatAgents(sp, handoffs, keys) {
     const { space, tab } = where.get(p.tab);
     return {
       address: `chat:${p.pane}`, pane: p.pane, space, tab: tab.id, tab_name: tab.name, title: c.title ?? "",
-      status: c.status ?? "idle", focused: p.focused, app: c.backend === "agy" ? "antigravity" : "claude-code",
+      status: c.status ?? "idle", asleep: Boolean(c.asleep), focused: p.focused, app: c.backend === "agy" ? "antigravity" : "claude-code",
       program: chatProgram(c.backend),
     };
   });
@@ -872,6 +872,8 @@ export default class Spaces extends View {
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); refMenu({ pane: a.pane }); })
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().child(this.agentLabel(a)))
+      .when(a.asleep, (el) => el.child(div().id(`space-agent-zzz-${a.address}`).flex_none().h(16).px(5).flex().items_center().rounded(8)
+        .bg(t.hover).text_size(10.5).text_color(t.dim).tooltip(`${a.program?.name ?? "The agent"} isn't running; it starts again when you open the chat`).child("zzz")))
       .child(this.agentStatus(t, a.status));
   }
 
