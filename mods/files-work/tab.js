@@ -5,10 +5,13 @@ import { Preview } from "./preview.js";
 import { PdfFind } from "./find.js";
 import { strip } from "./layer.js";
 
+// What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
+const localName = () => shared("herdr-chat.machine") ?? "local";
+
 // What another chat runs to read a doc; herdr-chat turns the pasted line into a pill.
 const READER = "herdr-ref";
 export function docRef(path, machine, line) {
-  const m = machine ?? "mac", name = path.split("/").pop().replace(/["\\]/g, "\\$&");
+  const m = machine ?? localName(), name = path.split("/").pop().replace(/["\\]/g, "\\$&");
   const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
   return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: ${READER} doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
 }

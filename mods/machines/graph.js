@@ -3,6 +3,9 @@ import { v_flex, h_flex, h_resizable, resizable_panel, Input, InputState } from 
 import { appHome, exec, home, machines, notify, openOverlay, readTextFile, shared } from "herdr";
 import * as fs from "fs/promises";
 
+// What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
+const localName = () => shared("herdr-chat.machine") ?? "local";
+
 // Everything here talks to herdr-chat: its engine for status, its CLIs for changes, which re-sign the member list.
 const ENGINE = `-H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}`;
 const MEMBERS = `curl -sf -m 5 ${ENGINE}/api/members`;
@@ -63,7 +66,7 @@ export class Graph {
     }
   }
 
-  me() { return this.view.hub?.machine ?? "mac"; }
+  me() { return this.view.hub?.machine ?? localName(); }
   hubName() { return this.view.hub?.chosen?.machine ?? this.view.hub?.hub ?? null; }
   machineOf(name) { return machines().find((m) => (m.name ?? this.me()) === name && !m.temporary) ?? null; }
   presence(name) { return this.view.hub?.members?.find((p) => p.machine === name) ?? null; }

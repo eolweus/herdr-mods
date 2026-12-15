@@ -7,6 +7,9 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, spaces, panes, exec, shared, setShared } from "herdr";
 
+// What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
+const localName = () => shared("herdr-chat.machine") ?? "local";
+
 const sections = () => shared("space.sections") ?? [];
 const save = (list) => setShared("space.sections", list);
 const without = (list, space) => list.map((s) => ({ ...s, spaces: s.spaces.filter((id) => id !== space) }));
@@ -52,7 +55,7 @@ const spaceOf = (pane) => {
 
 // What another chat runs to read a chat or terminal; null for other mod panes.
 function paneRef(x, space) {
-  const m = space?.machine ?? "mac";
+  const m = space?.machine ?? localName();
   if (x.mod === "herdr-chat") {
     const c = shared(`herdr-chat:info:${x.pane}`);
     if (!c?.key) return null;
@@ -68,7 +71,7 @@ function copyRef(cx, p) {
   if (p.tab === "agent") {
     const c = p.target.chat;
     const x = !c && panes().find((y) => y.pane === p.target.pane);
-    const m = c?.machine ?? "mac";
+    const m = c?.machine ?? localName();
     const r = c ? { what: `chat "${c.title ?? "untitled"}" (${m} · ${tilde(c.folder) || "?"})`, cmd: `${READER} chat ${m}:${c.key}` } : x && paneRef(x, spaceOf(x.pane));
     if (r) cx.write_to_clipboard(`Herdr ${r.what}. Read it with: ${r.cmd}`);
     return;
@@ -78,7 +81,7 @@ function copyRef(cx, p) {
   const tabs = new Map((space.tabs ?? []).map((t) => [t.id, t.name]));
   const refs = panes().filter((x) => tabs.has(x.tab)).map((x) => ({ r: paneRef(x, space), tab: tabs.get(x.tab) })).filter((e) => e.r);
   cx.write_to_clipboard([
-    `Herdr space "${space.name}" (${space.machine ?? "mac"} · ${tilde(place(space)) || "?"} · ${space.id}). Read what's in it with:`,
+    `Herdr space "${space.name}" (${space.machine ?? localName()} · ${tilde(place(space)) || "?"} · ${space.id}). Read what's in it with:`,
     ...refs.map(({ r, tab }) => `- ${r.what}, tab "${tab}": ${r.cmd}`),
   ].join("\n"));
 }

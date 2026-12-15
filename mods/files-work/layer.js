@@ -1,6 +1,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
-import { readTextFile } from "herdr";
+import { readTextFile, shared } from "herdr";
+
+// What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
+const localName = () => shared("herdr-chat.machine") ?? "local";
 
 // A docmark layer: highlights an agent made in this file, kept in a JSON file the docmark MCP server
 // rewrites whole (see docmark/README.md in this repo). Read from the file's machine; the viewer's tab polls it.
@@ -162,7 +165,7 @@ const linkDocRefs = (md) => md.replace(DOC_REF, (_m, name, where, target) =>
 export function parseDocLink(url) {
   if (!url.startsWith("herdr-doc:")) return null;
   const m = decodeURIComponent(url.slice(10)).match(/^([^:]+):(.*?)(?::(\d+))?$/);
-  return m && { path: decodeURIComponent(m[2]), on: m[1] === "mac" ? null : m[1], line: m[3] ? Number(m[3]) : null };
+  return m && { path: decodeURIComponent(m[2]), on: [localName(), "local"].includes(m[1]) ? null : m[1], line: m[3] ? Number(m[3]) : null };
 }
 
 // Rendered Markdown as one TextView per block, with highlights painted and notes after the block they end in.

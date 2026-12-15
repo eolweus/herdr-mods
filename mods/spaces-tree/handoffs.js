@@ -66,7 +66,7 @@ export class Handoffs {
   }
 
   async poll() {
-    this.local ??= (await readTextFile(`${home()}/.config/agent-board/machine`).catch(() => null))?.trim() || "mac";
+    this.local ??= shared("herdr-chat.machine") ?? ((await readTextFile(`${home()}/.config/herdr-chat/machine`).catch(() => null))?.trim() || null);
     const names = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
     await Promise.all(names.map(async (machine) => {
       try {
@@ -101,13 +101,13 @@ export class Handoffs {
     return [...this.byMachine.values()].flatMap((m) => m.list);
   }
 
-  // The board names machines by their own name ("mac" here), Herdr by null for this one.
+  // The board names machines by their own name, Herdr by null for this one.
   machineOf(name) {
     return name === this.local ? null : name;
   }
 
   label(machine) {
-    return machine ?? this.local ?? "mac";
+    return machine ?? this.local ?? "local";
   }
 
   // What sent a handoff: { pane } for one open here, { handoff } for another handoff, else null.

@@ -2,6 +2,9 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { checking, exec, layout, machines, run, shared, theme } from "herdr";
 
+// What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
+const localName = () => shared("herdr-chat.machine") ?? "local";
+
 // Written by ~/.claude/statusline-command.sh each time a Claude Code status line renders.
 const CLAUDE = "$HOME/.cache/claude-usage.json";
 // Written by the herdr-chat engine from `agy -p /usage` every few minutes.
@@ -92,10 +95,10 @@ export default class Usage extends View {
     });
   }
 
-  // The local engine calls itself "mac"; machine colors call this computer "local".
+  // Engines call this computer by its name; machine colors call it "local".
   color(machine, t) {
     const c = shared("machine.colors") ?? {};
-    return c[machine] ?? (machine === "mac" ? c.local : null) ?? t.accent;
+    return c[machine] ?? (machine === localName() ? c.local : null) ?? t.accent;
   }
 
   info(h) {
