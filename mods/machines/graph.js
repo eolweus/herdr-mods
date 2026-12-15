@@ -10,6 +10,11 @@ const BOARD = `curl -sf -m 5 ${ENGINE}/api/board/list`;
 const CLI = (cmd) => `PATH="$HOME/.local/bin:$PATH" ${cmd} 2>&1`;
 const SCREEN_MODELS = ["haiku", "sonnet", "opus"];
 const KINDS = ["chat", "term", "doc"];
+const LABELS = {
+  chat: { title: "Chats", noun: "chats", about: (m) => `Transcripts of chats that ran on ${m}, in the folders below` },
+  term: { title: "Terminals", noun: "terminals", about: (m) => `What's on screen in ${m}'s terminals. They can show anything, so this needs your whole home folder.` },
+  doc: { title: "Files", noun: "files", about: () => "Documents and code in the folders below" },
+};
 const ENDED = new Set(["done", "failed", "closed", "rejected", "archived", "refused"]);
 const W = 340, H = 300, NODE_W = 132, NODE_H = 52;
 const PANE_MAX = 1000;
@@ -306,8 +311,9 @@ export class Graph {
     const c = this.confirm;
     const terms = c.kinds.includes("term");
     return v_flex().gap(8).p(12).rounded(10).bg(t.background).border_1().border_color(t.blocked)
-      .child(div().text_size(12).text_color(t.foreground).child(`Let ${c.reader} read ${c.kinds.join(", ")} on ${c.target}, in ${c.folders.join(", ")}?`))
-      .when(terms, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child("Terminals show whatever is on screen in them, so they're only served to readers allowed all of ~.")))
+      .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(`Let ${c.reader} see ${c.kinds.map((k) => LABELS[k].noun).join(", ")} on this Mac, ${c.folders.length === 1 && c.folders[0] === "~" ? "anywhere in your home folder" : `in ${c.folders.join(", ")}`}?`))
+      .child(div().text_size(11.5).text_color(t.muted).child(`Chats on ${c.reader} could then read these whenever they're pointed at them. Passwords, keys and .env files stay private either way.`))
+      .when(terms, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child("Terminals show whatever is on screen in them, including anything you type or paste.")))
       .child(h_flex().gap(6).justify_end()
         .child(this.button("grant-cancel", "Cancel", t, (cx) => { this.confirm = null; cx.notify(); }))
         .child(this.button("grant-go", "Allow", t, (cx) => this.policy(c.target, c.reader, c.kinds, c.folders, cx, true), { danger: true })));
@@ -428,33 +434,56 @@ export class Graph {
     const entry = this.members?.members?.find((x) => x.machine === name);
     const others = (this.members?.members ?? []).map((x) => x.machine).filter((x) => x !== name);
     const reads = entry?.reads;
-    const box = v_flex().gap(8).child(this.heading("Who may read it", t, reads ? this.button(`policy-default-${name}`, "Default", t, (cx) => this.exec(`Resetting who reads ${name}…`, `herdr-members policy ${name} --default`, cx)) : null));
-    if (!entry) return box.child(div().text_size(12).text_color(t.dim).child("not in the member list yet"));
-    if (!others.length) return box.child(div().text_size(12).text_color(t.dim).child("no other members"));
-    box.child(div().text_size(11.5).text_color(t.dim).child(reads ? "Only the readers named here. Secrets are never served." : "Every member may read all of ~ but secrets, until you name who may."));
+    const mac = name === this.me();
+    const busy = Boolean(this.running);
+    const reset = reads ? this.button(`policy-default-${name}`, mac ? "Reset: nobody" : "Reset: everything", t,
+      (cx) => this.exec(`Resetting what others see on ${name}…`, `herdr-members policy ${name} --default`, cx), { disabled: busy }) : null;
+    const box = v_flex().gap(8)
+      .child(this.heading(`What other machines can see on ${name}`, t, reset))
+      .child(div().text_size(12).text_color(t.muted).child(`Chats on other machines can look into ${name} when you point them at something here. Passwords, keys, tokens and .env files are never shared, whatever you allow.`));
+    if (!entry) return box.child(div().text_size(12).text_color(t.dim).child(`${name} isn't in the member list yet.`));
+    if (!others.length) return box.child(div().text_size(12).text_color(t.dim).child("There are no other machines yet."));
+    if (!reads) box.child(div().text_size(12).text_color(t.foreground).child("Nothing is limited yet: every machine can see everything in your home folder. Change anything below to limit it."));
+    const where = (folders) => folders.length === 1 && folders[0] === "~" ? "anywhere in your home folder" : `in ${folders.join(", ")}`;
+    const what = (kinds) => {
+      const names = kinds.map((k) => LABELS[k].noun);
+      return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+    };
     return box.children(others.map((r) => {
       const p = reads ? reads[r] : { kinds: KINDS, folders: ["~"] };
       const kinds = p?.kinds ?? [];
       const folders = p?.folders ?? ["~"];
       const key = `folders-${name}-${r}`, input = this.inputs.get(key);
       const toggle = (k) => (cx) => this.policy(name, r, kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k], folders, cx);
-      return v_flex().gap(6).p(10).rounded(9).bg(t.background).border_1().border_color(t.border)
-        .child(h_flex().justify_between().items_center()
-          .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(r))
-          .child(div().text_size(11).text_color(t.dim).child(kinds.length ? "" : "can't read")))
-        .child(h_flex().gap(5).children(KINDS.map((k) => this.chip(`kind-${name}-${r}-${k}`, k, kinds.includes(k), t, toggle(k), Boolean(this.running)))))
-        .child(!input ? h_flex().gap(6).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(`in ${folders.join(", ")}`))
-          .child(this.button(`folders-edit-${name}-${r}`, "Edit", t, (cx) => this.edit(key, folders.join(", "), cx), { disabled: Boolean(this.running) }))
-          : h_flex().gap(6).items_center()
-          .child(div().flex_1().h(28).px(8).rounded(7).bg(t.surface).border_1().border_color(t.border).flex().items_center().child(Input.new(input).flex_1().text_size(12)))
-          .child(this.button(`folders-save-${name}-${r}`, "Save", t, (cx) => {
-            const fs = input.value().split(",").map((f) => f.trim()).filter(Boolean);
-            if (!fs.length || !fs.every((f) => f === "~" || f.startsWith("~/") || f.startsWith("/"))) return notify({ title: "Folders start with ~ or /", level: "warning" });
-            if (!kinds.length) return notify({ title: `Pick what ${r} may read first`, level: "warning" });
-            this.inputs.delete(key);
-            this.policy(name, r, kinds, fs, cx);
-          }, { disabled: Boolean(this.running) })));
+      const summary = kinds.length ? `${r} can see ${what(kinds)} ${where(folders)}.` : `${r} can't see anything on ${name}.`;
+      const option = (k) => {
+        const on = kinds.includes(k);
+        return h_flex().id(`kind-${name}-${r}-${k}`).gap(10).items_start().py(4)
+          .when(!busy, (el) => el.cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); toggle(k)(cx); }))
+          .child(div().mt(1).size(16).flex_none().rounded(4).border_1().border_color(on ? t.solid : t.border).bg(on ? t.solid : t.surface)
+            .flex().items_center().justify_center().text_size(11).font_semibold().text_color(t.solid_foreground).child(on ? "✓" : ""))
+          .child(v_flex().gap(1)
+            .child(div().text_size(12.5).text_color(t.foreground).child(LABELS[k].title))
+            .child(div().text_size(11.5).text_color(t.dim).child(LABELS[k].about(name))));
+      };
+      return v_flex().gap(8).p(12).rounded(9).bg(t.background).border_1().border_color(t.border)
+        .child(div().text_size(13).font_semibold().text_color(t.foreground).child(summary))
+        .child(v_flex().gap(2).children(KINDS.map(option)))
+        .child(!input ? h_flex().gap(8).items_center().pt(2)
+          .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).child(`Only ${where(folders)}`))
+          .child(this.button(`folders-edit-${name}-${r}`, "Change folders", t, (cx) => this.edit(key, folders.join(", "), cx), { disabled: busy }))
+          : v_flex().gap(6).pt(2)
+          .child(div().text_size(11.5).text_color(t.dim).child("Folders, separated by commas. ~ is your home folder, so ~ alone means all of it."))
+          .child(h_flex().gap(6).items_center()
+            .child(div().flex_1().h(28).px(8).rounded(7).bg(t.surface).border_1().border_color(t.border).flex().items_center().child(Input.new(input).flex_1().text_size(12)))
+            .child(this.button(`folders-cancel-${name}-${r}`, "Cancel", t, (cx) => { this.inputs.delete(key); cx.notify(); }))
+            .child(this.button(`folders-save-${name}-${r}`, "Save", t, (cx) => {
+              const fs = input.value().split(",").map((f) => f.trim()).filter(Boolean);
+              if (!fs.length || !fs.every((f) => f === "~" || f.startsWith("~/") || f.startsWith("/"))) return notify({ title: "Each folder starts with ~ or /", level: "warning" });
+              if (!kinds.length) return notify({ title: `Tick at least one thing ${r} can see first`, level: "warning" });
+              this.inputs.delete(key);
+              this.policy(name, r, kinds, fs, cx);
+            }, { primary: true, disabled: busy }))));
     }));
   }
 }
