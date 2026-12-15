@@ -1,5 +1,5 @@
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Input, InputState } from "gpui-base";
+import { v_flex, h_flex, h_resizable, resizable_panel, Input, InputState } from "gpui-base";
 import { appHome, exec, home, machines, notify, readTextFile, shared } from "herdr";
 import * as fs from "fs/promises";
 
@@ -222,15 +222,17 @@ export class Graph {
     const svgText = this.lines(pos, t);
     this.ensureFile(svgText, cx);
     if (this.selected && !pos[this.selected]) this.selected = null;
-    return h_flex().flex_1().min_h(0)
-      .child(div().id("graph-area").w(W + 40).flex_none().h_full().flex().justify_center().pt(24).border_r_1().border_color(t.border).on_click((_e, cx) => this.select(null, cx))
+    const saved = Number(localStorage.getItem("graph.width")) || W + 40;
+    return h_resizable("machines-graph").flex_1().min_h(0)
+      .on_resize((sizes) => localStorage.setItem("graph.width", String(Math.round(sizes[0]))))
+      .child(resizable_panel().size(saved).size_range(W + 20, 1400).child(div().id("graph-area").size_full().flex().justify_center().pt(24).on_click((_e, cx) => this.select(null, cx))
         .child(div().relative().w(W).h(H).flex_none()
           .when(Boolean(this.file), (el) => el.child(image(this.file).absolute().left(0).top(0).w(W).h(H)))
           .children(this.labels(pos, t))
           .children(Object.entries(pos).map(([n, p]) => this.node(n, p, t)))
-          .when(!this.hubName(), (el) => el.child(this.setHubButton(t)))))
-      .child(v_flex().id("graph-pane").flex_1().min_w(0).h_full().min_h(0).overflow_y_scrollbar()
-        .child(v_flex().w_full().max_w(PANE_MAX).gap(16).px(24).py(20).children(this.pane(t))));
+          .when(!this.hubName(), (el) => el.child(this.setHubButton(t))))))
+      .child(resizable_panel().size_range(360).child(v_flex().id("graph-pane").size_full().min_h(0).overflow_y_scrollbar()
+        .child(v_flex().w_full().max_w(PANE_MAX).gap(16).px(24).py(20).children(this.pane(t)))));
   }
 
   labels(pos, t) {
