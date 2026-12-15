@@ -104,7 +104,7 @@ export default class Usage extends View {
   }
 
   // One notification. `quiet` draws it as a card further back in the stack: same size, no content.
-  card(h, t, open) {
+  card(h, t, open, more = 0) {
     const { from, title, preview, ago, why } = this.info(h);
     const btn = (id, label, primary, fn) => div().id(id).flex_1().h(28).flex().items_center().justify_center().rounded(8).cursor_pointer()
       .text_size(12).font_semibold().bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
@@ -114,7 +114,8 @@ export default class Usage extends View {
         .child(div().size(16).flex_none().rounded(5).bg(this.color(from, t)).flex().items_center().justify_center()
           .text_size(9).font_semibold().text_color(t.solid_foreground).child(from[0].toUpperCase()))
         .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(`HANDOFF · ${from.toUpperCase()}`))
-        .child(div().flex_none().text_size(10).text_color(t.dim).child(ago)))
+        .child(div().flex_none().text_size(10).text_color(t.dim).child(ago))
+        .when(more > 0, (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.blocked).text_size(10).font_semibold().text_color(t.solid_foreground).child(`+${more}`))))
       .child(v_flex().gap(1)
         .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
         .when(Boolean(preview), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(preview)))
@@ -143,9 +144,7 @@ export default class Usage extends View {
     const depth = Math.min(n - 1, 2), peek = 7;
     const behind = Array.from({ length: depth }, (_, i) => depth - i).map((d) => div().absolute().left(d * 9).right(d * 9).top(d * peek * 3).bottom((depth - d) * peek)
       .rounded(14).bg(t.popover).border_1().border_color(t.border).opacity(1 - d * 0.3).shadow_md());
-    return v_flex().w_full().gap(4)
-      .child(v_flex().w_full().relative().pb(depth * peek).children([...behind, this.card(this.held[n - 1], t, true)]))
-      .when(n > 1, (el) => el.child(div().w_full().text_center().text_size(10.5).text_color(t.dim).child(`${n - 1} more · click to see all`)));
+    return v_flex().w_full().relative().pb(depth * peek).children([...behind, this.card(this.held[n - 1], t, true, n - 1)]);
   }
 
   sections(now) {
