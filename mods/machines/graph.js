@@ -259,7 +259,9 @@ export class Graph {
     const seen = this.presence(name)?.lastSeen;
     const sub = [name === me ? "this computer" : null, sessions != null ? `${sessions} chat${sessions === 1 ? "" : "s"}` : null, name === hub ? "hub" : state === "ok" ? `seen ${ago(seen)} ago` : state === "late" ? "heartbeat late" : hub ? "offline" : null].filter(Boolean).join(" · ");
     const big = name === hub;
-    const w = big ? NODE_W + 24 : NODE_W, h = big ? NODE_H + 10 : NODE_H;
+    // Boxes are placed by their centre, so their width is worked out from the text rather than measured.
+    const fit = Math.max(name.length * (big ? 8.6 : 8) + (warns ? 22 : 0), sub.length * 6.2) + 44;
+    const w = Math.max(big ? NODE_W + 24 : NODE_W, Math.ceil(fit)), h = big ? NODE_H + 10 : NODE_H;
     const sel = this.selected === name;
     return v_flex().id(`node-${name}`).absolute().left(p.x - w / 2).top(p.y - h / 2).w(w).h(h).justify_center().gap(3).px(12)
       .rounded(12).bg(t.popover).border_color(sel ? t.accent : this.paused(name) ? t.blocked : t.border).when(sel, (el) => el.border_2()).when(!sel, (el) => el.border_1())
@@ -267,10 +269,10 @@ export class Graph {
       .on_click((_e, cx) => { cx.stop_propagation(); this.select(sel ? null : name, cx); })
       .child(h_flex().gap(7).items_center()
         .child(div().size(9).flex_none().rounded(5).bg(color))
-        .child(div().flex_1().min_w(0).truncate().text_size(big ? 14 : 13).font_semibold().text_color(t.foreground).child(name))
+        .child(div().flex_1().whitespace_nowrap().text_size(big ? 14 : 13).font_semibold().text_color(t.foreground).child(name))
         .when(warns > 0, (el) => el.child(div().flex_none().min_w(16).h(16).px(4).rounded(8).bg(t.blocked).flex().items_center().justify_center()
           .text_size(10).font_semibold().text_color(t.solid_foreground).child(String(warns)))))
-      .child(div().truncate().text_size(11).text_color(state === "offline" && hub && name !== hub ? t.working : t.dim).child(sub || " "));
+      .child(div().whitespace_nowrap().text_size(11).text_color(state === "offline" && hub && name !== hub ? t.working : t.dim).child(sub || " "));
   }
 
   setHubButton(t) {
