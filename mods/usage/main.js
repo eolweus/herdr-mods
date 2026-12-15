@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { checking, exec, layout, machines, run, shared, theme } from "herdr";
+import { checking, closeOverlay, exec, layout, machines, openOverlay, props, run, shared, theme } from "herdr";
 
 // Written by ~/.claude/statusline-command.sh each time a Claude Code status line renders.
 const CLAUDE = "$HOME/.cache/claude-usage.json";
@@ -65,6 +65,7 @@ export default class Usage extends View {
           return (JSON.parse(r.stdout).held ?? []).map((h) => ({ ...h, machine: on }));
         } catch { return []; }
       }));
+      this.loaded = true;
       this.held = found.flat().filter((h) => !this.busy.has(h.id)).sort((a, b) => String(a.created).localeCompare(String(b.created)));
       cx.notify();
     });
@@ -123,23 +124,35 @@ export default class Usage extends View {
       .when(open, (el) => el.child(h_flex().gap(6).pt(2)
         .child(btn(`held-no-${h.id}`, "Reject", false, (_e, cx) => this.decide(h, false, cx)))
         .child(btn(`held-ok-${h.id}`, "Approve", true, (_e, cx) => this.decide(h, true, cx)))))
-      .on_click((_e, cx) => {
-        if (this.held.length > 1 && !this.expanded) { this.expanded = true; cx.notify(); }
-        else run("layout.select", { stack: "work-stack", child: "needs-view" });
+      .on_click(() => {
+        if (this.held.length > 1 && !props()?.held) return this.fanOut();
+        this.details();
       });
+  }
+
+  details() {
+    if (props()?.overlay) closeOverlay(props().overlay);
+    run("layout.select", { stack: "work-stack", child: "needs-view" });
+  }
+
+  // The sidebar spot is too short for more than one card, so the stack opens as a popup where it was clicked.
+  fanOut() {
+    const n = this.held.length;
+    openOverlay({ mod: "usage", props: { held: true }, kind: "popup", frame: "none", width: 320, height: Math.min(44 + n * 142, 600) });
+  }
+
+  heldList(t) {
+    if (!this.held.length && this.loaded) { closeOverlay(props().overlay); return div(); }
+    return v_flex().size_full().p(10).gap(8).rounded(16).bg(t.chrome).border_1().border_color(t.border).shadow_lg()
+      .child(h_flex().justify_between().items_center().px(2)
+        .child(div().text_size(12).font_semibold().text_color(t.foreground).child(`${this.held.length} handoff${this.held.length === 1 ? "" : "s"} waiting`))
+        .child(div().id("held-close").px(8).py(2).rounded(10).bg(t.raised).cursor_pointer().text_size(11).text_color(t.muted)
+          .hover((s) => s.text_color(t.foreground)).on_click(() => closeOverlay(props().overlay)).child("Close")))
+      .child(v_flex().id("held-list").flex_1().min_h(0).gap(8).overflow_y_scrollbar().children(this.held.map((h) => this.card(h, t, true))));
   }
 
   heldStack(t) {
     const n = this.held.length;
-    if (n < 2) this.expanded = false;
-    if (this.expanded) {
-      return v_flex().size_full().gap(6)
-        .child(h_flex().justify_between().items_center().px(2)
-          .child(div().text_size(11).font_semibold().text_color(t.muted).child(`${n} handoffs waiting`))
-          .child(div().id("held-less").px(8).py(2).rounded(10).bg(t.raised).cursor_pointer().text_size(10.5).text_color(t.muted)
-            .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.expanded = false; cx.notify(); }).child("Show less")))
-        .child(v_flex().id("held-list").flex_1().min_h(0).gap(6).overflow_y_scrollbar().children(this.held.map((h) => this.card(h, t, true))));
-    }
     // Like stacked notifications: the newest in front, older ones peeking out below, narrower and fainter.
     const depth = Math.min(n - 1, 2), peek = 7;
     const behind = Array.from({ length: depth }, (_, i) => depth - i).map((d) => div().absolute().left(d * 9).right(d * 9).top(d * peek * 3).bottom((depth - d) * peek)
@@ -166,6 +179,7 @@ export default class Usage extends View {
     const t = theme();
     const narrow = (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     const now = Date.now() / 1000;
+    if (props()?.held) return this.heldList(t);
     const sections = this.sections(now);
     if (this.held?.length && !narrow) return v_flex().size_full().bg(t.chrome).justify_end().px(10).pt(8).pb(10).child(this.heldStack(t));
     if (this.held?.length) {
