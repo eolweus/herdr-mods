@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { checking, closeOverlay, exec, layout, machines, openOverlay, props, run, shared, theme } from "herdr";
+import { v_flex, h_flex, Popover } from "gpui-base";
+import { checking, exec, layout, machines, run, shared, theme } from "herdr";
 
 // Written by ~/.claude/statusline-command.sh each time a Claude Code status line renders.
 const CLAUDE = "$HOME/.cache/claude-usage.json";
@@ -11,6 +11,8 @@ const GEMINI_WINDOWS = { "5h": "5h", weekly: "Week" };
 const ENGINE = `-H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}`;
 const PENDING = `curl -sf -m 4 ${ENGINE}/api/pending`;
 const HELD_MS = 5000;
+const CARD = 128, PEEK = 7, PAD = 10, GAP = 8, HEAD = 36, WIDE = 320, MAX_SHOWN = 4;
+const MOTION = { duration: 260, easing: "ease-out" };
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -57,6 +59,7 @@ export default class Usage extends View {
     // Handoffs held for approval on any machine take this spot until answered.
     this.held = [];
     this.busy = new Set();
+    this.pop = 0;
     const poll = (cx) => cx.spawn(async (cx) => {
       const names = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
       const found = await Promise.all(names.map(async (on) => {
@@ -67,6 +70,7 @@ export default class Usage extends View {
       }));
       this.loaded = true;
       this.held = found.flat().filter((h) => !this.busy.has(h.id)).sort((a, b) => String(a.created).localeCompare(String(b.created)));
+      if (this.held.length < 2 && this.pop) this.pop = 0;
       cx.notify();
     });
     poll(cx);
@@ -104,60 +108,103 @@ export default class Usage extends View {
     return { from, title, preview: lines.join(" "), ago, why };
   }
 
-  // One notification. `quiet` draws it as a card further back in the stack: same size, no content.
-  card(h, t, open, more = 0) {
+  // One notification, a fixed height so the stack and the popover can move it by its corners.
+  card(h, t, more = 0) {
     const { from, title, preview, ago, why } = this.info(h);
     const btn = (id, label, primary, fn) => div().id(id).flex_1().h(28).flex().items_center().justify_center().rounded(8).cursor_pointer()
       .text_size(12).font_semibold().bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .hover((s) => s.opacity(0.85)).on_click((e, cx) => { cx.stop_propagation(); fn(e, cx); }).child(label);
-    return v_flex().id(`held-${h.id}`).w_full().gap(6).px(11).py(10).rounded(14).bg(t.popover).border_1().border_color(t.border).shadow_lg()
-      .child(h_flex().gap(6).items_center()
-        .child(div().size(16).flex_none().rounded(5).bg(this.color(from, t)).flex().items_center().justify_center()
-          .text_size(9).font_semibold().text_color(t.solid_foreground).child(from[0].toUpperCase()))
-        .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(`HANDOFF · ${from.toUpperCase()}`))
-        .child(div().flex_none().text_size(10).text_color(t.dim).child(ago))
-        .when(more > 0, (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.blocked).text_size(10).font_semibold().text_color(t.solid_foreground).child(`+${more}`))))
-      .child(v_flex().gap(1)
-        .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
-        .when(Boolean(preview), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(preview)))
-        .when(Boolean(why), (el) => el.child(div().truncate().text_size(11).text_color(t.blocked).child(why))))
-      .when(open, (el) => el.child(h_flex().gap(6).pt(2)
+    return v_flex().id(`held-${h.id}`).size_full().justify_between().px(11).py(10).rounded(14).bg(t.popover).border_1().border_color(t.border).shadow_lg().overflow_hidden()
+      .child(v_flex().gap(6)
+        .child(h_flex().gap(6).items_center()
+          .child(div().size(16).flex_none().rounded(5).bg(this.color(from, t)).flex().items_center().justify_center()
+            .text_size(9).font_semibold().text_color(t.solid_foreground).child(from[0].toUpperCase()))
+          .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(`HANDOFF · ${from.toUpperCase()}`))
+          .child(div().flex_none().text_size(10).text_color(t.dim).child(ago))
+          .when(more > 0, (el) => el.child(div().id(`held-more-${h.id}`).flex_none().px(6).rounded(8).bg(t.blocked).text_size(10).font_semibold()
+            .text_color(t.solid_foreground).opacity(this.pop === 2 ? 0 : 1).transition("opacity", MOTION).child(`+${more}`))))
+        .child(v_flex().gap(1)
+          .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
+          .when(Boolean(preview), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(preview)))
+          .when(Boolean(why), (el) => el.child(div().truncate().text_size(11).text_color(t.blocked).child(why)))))
+      .child(h_flex().gap(6)
         .child(btn(`held-no-${h.id}`, "Reject", false, (_e, cx) => this.decide(h, false, cx)))
-        .child(btn(`held-ok-${h.id}`, "Approve", true, (_e, cx) => this.decide(h, true, cx)))))
-      .on_click(() => {
-        if (this.held.length > 1 && !props()?.held) return this.fanOut();
-        this.details();
+        .child(btn(`held-ok-${h.id}`, "Approve", true, (_e, cx) => this.decide(h, true, cx))))
+      .on_click((_e, cx) => {
+        if (this.held.length > 1 && !this.pop) return this.expand(cx);
+        this.details(cx);
       });
   }
 
-  details() {
-    if (props()?.overlay) closeOverlay(props().overlay);
+  details(cx) {
+    this.collapse(cx);
     run("layout.select", { stack: "work-stack", child: "needs-view" });
   }
 
-  // The sidebar spot is too short for more than one card, so the stack opens as a popup where it was clicked.
-  fanOut() {
-    const n = this.held.length;
-    openOverlay({ mod: "usage", props: { held: true }, kind: "popup", frame: "none", width: 320, height: Math.min(44 + n * 142, 600) });
+  // Mounted at the stack's own geometry first, so the transitions have somewhere to start from.
+  expand(cx) {
+    this.pop = 1;
+    cx.notify();
+    cx.timer.after(16, (cx) => { if (this.pop === 1) { this.pop = 2; cx.notify(); } });
   }
 
-  heldList(t) {
-    if (!this.held.length && this.loaded) { closeOverlay(props().overlay); return div(); }
-    return v_flex().size_full().p(10).gap(8).rounded(16).bg(t.chrome).border_1().border_color(t.border).shadow_lg()
-      .child(h_flex().justify_between().items_center().px(2)
-        .child(div().text_size(12).font_semibold().text_color(t.foreground).child(`${this.held.length} handoff${this.held.length === 1 ? "" : "s"} waiting`))
+  collapse(cx) {
+    if (this.pop !== 2) return;
+    this.pop = 1;
+    cx.notify();
+    cx.timer.after(MOTION.duration, (cx) => { if (this.pop === 1) { this.pop = 0; cx.notify(); } });
+  }
+
+  // Where each card sits, collapsed into the stack or fanned out, in the popover's own coordinates.
+  geometry(w0) {
+    const n = this.held.length, shown = Math.min(n, MAX_SHOWN), depth = Math.min(n - 1, 2);
+    const h0 = CARD + depth * PEEK, w1 = Math.max(w0, WIDE), h1 = PAD + HEAD + shown * (CARD + GAP) - GAP + PAD;
+    const open = this.pop === 2;
+    const box = open ? { w: w1, h: h1 } : { w: w0, h: h0 };
+    const cards = Array.from({ length: shown }, (_, k) => {
+      if (open) return { left: PAD, top: h1 - PAD - CARD - k * (CARD + GAP), w: w1 - 2 * PAD, h: CARD, fade: 1, show: 1 };
+      const d = Math.min(k, depth);
+      return { left: d * 9, top: d * PEEK * 3, w: w0 - d * 18, h: CARD - d * PEEK * 2, fade: k > depth ? 0 : 1 - d * 0.3, show: k ? 0 : 1 };
+    });
+    return { box, cards, shown, n };
+  }
+
+  popover(t, w0) {
+    const { box, cards, shown, n } = this.geometry(w0);
+    const open = this.pop === 2;
+    const newest = this.held.slice(-shown).reverse();
+    const moved = (el, g) => el.left(g.left).top(g.top).w(g.w).h(g.h)
+      .transition("left", MOTION).transition("top", MOTION).transition("width", MOTION).transition("height", MOTION);
+    const layers = newest.map((h, k) => moved(div().id(`held-pop-${h.id}`).absolute(), cards[k]).opacity(cards[k].fade).transition("opacity", MOTION)
+      .child(k ? div().size_full().relative()
+        .child(div().absolute().inset_0().rounded(14).bg(t.popover).border_1().border_color(t.border).shadow_md())
+        .child(div().id(`held-pop-in-${h.id}`).size_full().opacity(cards[k].show).transition("opacity", MOTION).child(this.card(h, t)))
+        : this.card(h, t, open ? 0 : n - 1)));
+    return div().id("held-pop").relative().w(box.w).h(box.h).transition("width", MOTION).transition("height", MOTION)
+      .child(div().id("held-pop-bg").absolute().inset_0().rounded(18).bg(t.chrome).border_1().border_color(t.border).shadow_lg()
+        .opacity(open ? 1 : 0).transition("opacity", MOTION))
+      .child(h_flex().id("held-pop-head").absolute().left(PAD + 2).right(PAD).top(PAD).h(HEAD - 8).justify_between().items_center()
+        .opacity(open ? 1 : 0).transition("opacity", MOTION)
+        .child(div().text_size(12).font_semibold().text_color(t.foreground)
+          .child(`${n} handoff${n === 1 ? "" : "s"} waiting${n > shown ? ` · newest ${shown}` : ""}`))
         .child(div().id("held-close").px(8).py(2).rounded(10).bg(t.raised).cursor_pointer().text_size(11).text_color(t.muted)
-          .hover((s) => s.text_color(t.foreground)).on_click(() => closeOverlay(props().overlay)).child("Close")))
-      .child(v_flex().id("held-list").flex_1().min_h(0).gap(8).overflow_y_scrollbar().children(this.held.map((h) => this.card(h, t, true))));
+          .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.collapse(cx)).child("Close")))
+      .children(layers.reverse());
   }
 
-  heldStack(t) {
-    const n = this.held.length;
-    // Like stacked notifications: the newest in front, older ones peeking out below, narrower and fainter.
-    const depth = Math.min(n - 1, 2), peek = 7;
-    const behind = Array.from({ length: depth }, (_, i) => depth - i).map((d) => div().absolute().left(d * 9).right(d * 9).top(d * peek * 3).bottom((depth - d) * peek)
+  // Like stacked notifications: the newest in front, older ones peeking out below. Clicked, it grows into a popover over the app.
+  heldStack(t, w0) {
+    const n = this.held.length, depth = Math.min(n - 1, 2);
+    const behind = Array.from({ length: depth }, (_, i) => depth - i).map((d) => div().absolute().left(d * 9).right(d * 9).top(d * PEEK * 3).bottom((depth - d) * PEEK)
       .rounded(14).bg(t.popover).border_1().border_color(t.border).opacity(1 - d * 0.3).shadow_md());
-    return v_flex().w_full().relative().pb(depth * peek).children([...behind, this.card(this.held[n - 1], t, true, n - 1)]);
+    const stack = div().w_full().h(CARD + depth * PEEK).relative().opacity(this.pop ? 0 : 1)
+      .children([...behind, div().absolute().left(0).right(0).top(0).h(CARD).child(this.card(this.held[n - 1], t, n - 1))]);
+    return v_flex().w_full()
+      .child(stack)
+      .child(Popover.new("held-popover").anchor("bottom_left").open(this.pop > 0)
+        .on_open_change((open, cx) => { if (!open) this.collapse(cx); })
+        .trigger(div().w_full().h(0))
+        .when(this.pop > 0, (el) => el.content(this.popover(t, w0))));
   }
 
   sections(now) {
@@ -179,9 +226,8 @@ export default class Usage extends View {
     const t = theme();
     const narrow = (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     const now = Date.now() / 1000;
-    if (props()?.held) return this.heldList(t);
     const sections = this.sections(now);
-    if (this.held?.length && !narrow) return v_flex().size_full().bg(t.chrome).justify_end().px(10).pt(8).pb(10).child(this.heldStack(t));
+    if (this.held?.length && !narrow) return v_flex().size_full().bg(t.chrome).justify_end().px(10).pt(8).pb(10).child(this.heldStack(t, (find(layout(), "sidebar")?.size?.px ?? 260) - 20));
     if (this.held?.length) {
       return v_flex().size_full().bg(t.chrome).items_center().justify_end().pb(8)
         .child(div().id("held-narrow").size(22).rounded(11).bg(t.blocked).flex().items_center().justify_center().cursor_pointer()
