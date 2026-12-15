@@ -1,6 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, appHome, checking, exec, layout, machines, panes, readTextFile, run, setShared, shared, spaces, theme, writeTextFile } from "herdr";
+import { Graph } from "./graph.js";
 import { SESSIONS, STATS, agentOf, children, describe, isClaude, isShell, parseSessions, parseStats, terminalOf } from "./stats.js";
 
 const EVERY_MS = 4000;
@@ -109,6 +110,8 @@ export default class Machines extends View {
     this.sessionsAt = {};
     this.opened = new Set();
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
+    this.mode = localStorage.getItem("mode") === "list" ? "list" : "graph";
+    this.graph = new Graph(this);
     if (checking()) return;
     cx.timer.every(EVERY_MS, (cx) => this.poll(cx));
   }
@@ -145,6 +148,7 @@ export default class Machines extends View {
 
   poll(cx) {
     if (!shown()) return;
+    if (this.mode === "graph") this.graph.poll(cx);
     if (!this.busy.has("hub")) {
       this.busy.add("hub");
       cx.spawn(async (cx) => {
@@ -430,7 +434,7 @@ export default class Machines extends View {
     return div().text_size(11.5).text_color(isHub || p?.connected ? t.muted : t.working).child(text);
   }
 
-  card(m, t) {
+  card(m, t, narrow = false) {
     const k = this.key(m);
     const s = this.stats[k];
     const err = this.errors[k];
@@ -461,7 +465,7 @@ export default class Machines extends View {
     ];
     const open = !this.folded.has(k);
 
-    return v_flex().flex_1().min_w(520).gap(12).p(18).rounded(12).bg(t.surface).border_1().border_color(t.border)
+    return v_flex().flex_1().min_w(narrow ? 0 : 520).gap(12).p(narrow ? 12 : 18).rounded(12).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().id(`fold-${k}`).gap(10).items_center().cursor_pointer().on_click((_e, cx) => this.fold(k, cx))
         .child(div().flex_1().min_w(0).child(header))
         .child(this.swatches(k, t))
@@ -487,9 +491,19 @@ export default class Machines extends View {
       .child(h_flex().h(42).flex_none().px(20).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Machines"))
         .child(div().text_size(12).text_color(t.dim).child(`${list.length} connected · every ${EVERY_MS / 1000}s`))
-        .when(Boolean(this.hub), (el) => el.child(div().text_size(12).text_color(t.dim).child(this.hubSummary()))))
-      .child(div().id("machines-scroll").flex_1().min_h(0).overflow_y_scrollbar()
+        .when(Boolean(this.hub), (el) => el.child(div().text_size(12).text_color(t.dim).child(this.hubSummary())))
+        .child(div().flex_1())
+        .child(this.modes(t)))
+      .child(this.mode === "graph" ? this.graph.render(t, cx) : div().id("machines-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .child(h_flex().flex_wrap().items_start().gap(16).p(16)
           .children(list.map((m) => this.card(m, t)))));
+  }
+
+  modes(t) {
+    const tab = (mode, label) => div().id(`mode-${mode}`).px(10).h(24).flex().items_center().rounded(6).text_size(12)
+      .bg(this.mode === mode ? t.raised : t.chrome).text_color(this.mode === mode ? t.foreground : t.muted).cursor_pointer()
+      .on_click((_e, cx) => { this.mode = mode; localStorage.setItem("mode", mode); this.poll(cx); cx.notify(); })
+      .child(label);
+    return h_flex().gap(2).p(2).rounded(8).bg(t.chrome).border_1().border_color(t.border).child(tab("graph", "Graph")).child(tab("list", "List"));
   }
 }

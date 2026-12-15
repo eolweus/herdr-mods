@@ -1,0 +1,443 @@
+import { div, image } from "gpui-kit";
+import { v_flex, h_flex, Input, InputState } from "gpui-base";
+import { appHome, exec, home, machines, notify, readTextFile, shared } from "herdr";
+import * as fs from "fs/promises";
+
+// Everything here talks to herdr-chat: its engine for status, its CLIs for changes, which re-sign the member list.
+const ENGINE = `-H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}`;
+const MEMBERS = `curl -sf -m 5 ${ENGINE}/api/members`;
+const BOARD = `curl -sf -m 5 ${ENGINE}/api/board/list`;
+const CLI = (cmd) => `PATH="$HOME/.local/bin:$PATH" ${cmd} 2>&1`;
+const SCREEN_MODELS = ["haiku", "sonnet", "opus"];
+const KINDS = ["chat", "term", "doc"];
+const ENDED = new Set(["done", "failed", "closed", "rejected", "archived", "refused"]);
+const W = 620, H = 470, NODE_W = 156, NODE_H = 62;
+const PANE_W = 360;
+const LATE_MS = 5 * 60_000;
+const NAME = /^[\w.-]{1,64}$/;
+
+const ago = (ms) => {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  return s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`;
+};
+const hash = (s) => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+};
+const quote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+export class Graph {
+  constructor(view) {
+    this.view = view;
+    this.selected = localStorage.getItem("graph.selected") || null;
+    this.members = null;
+    this.setup = {};
+    this.board = [];
+    this.inputs = new Map();
+    this.confirm = null;
+    this.running = null;
+    this.file = null;
+    this.svg = null;
+    this.pushedAt = 0;
+  }
+
+  // ---- Data ----
+
+  poll(cx) {
+    cx.spawn(async (cx) => {
+      try { this.members = JSON.parse((await exec("sh", ["-c", MEMBERS], { timeout: 8000 })).stdout).list ?? null; } catch {}
+      try { this.board = JSON.parse((await exec("sh", ["-c", BOARD], { timeout: 8000 })).stdout).msgs ?? []; } catch {}
+      try { this.setup = JSON.parse((await readTextFile(`${home()}/.config/herdr-chat/setup.json`)) ?? "{}"); } catch { this.setup = {}; }
+      cx.notify();
+    });
+    // A machine that was offline when the list changed gets it the next time it's reachable.
+    if (Date.now() - this.pushedAt > 120_000 && this.members && !this.running) {
+      this.pushedAt = Date.now();
+      exec("sh", ["-c", CLI("herdr-members push")], { timeout: 120_000 }).catch(() => {});
+    }
+  }
+
+  me() { return this.view.hub?.machine ?? "mac"; }
+  hubName() { return this.view.hub?.chosen?.machine ?? this.view.hub?.hub ?? null; }
+  machineOf(name) { return machines().find((m) => (m.name ?? this.me()) === name && !m.temporary) ?? null; }
+  presence(name) { return this.view.hub?.members?.find((p) => p.machine === name) ?? null; }
+  warningsOf(name) { return (this.view.hub?.warnings ?? []).filter((w) => w.machine === name); }
+  paused(name) { return (this.view.hub?.paused ?? []).includes(name); }
+
+  names() {
+    const out = new Set([this.me()]);
+    for (const m of this.members?.members ?? []) out.add(m.machine);
+    for (const m of machines()) if (!m.temporary && m.name) out.add(m.name);
+    for (const m of this.setup.isolated ?? []) out.delete(m);
+    return [...out];
+  }
+
+  activity(name) {
+    let reads = 0, board = 0;
+    for (const [pair, a] of Object.entries(this.view.hub?.activity ?? {})) {
+      if (!pair.split(">").includes(name)) continue;
+      reads += a.reads;
+      board += a.board;
+    }
+    return { reads, board };
+  }
+
+  // "ok", "late" or "offline", for the line between a member and the hub.
+  link(name) {
+    if (name === this.hubName()) return "hub";
+    const p = this.presence(name);
+    if (p?.connected) return "ok";
+    return p?.lastSeen && Date.now() - p.lastSeen < LATE_MS ? "late" : "offline";
+  }
+
+  layout() {
+    const names = this.names(), hub = this.hubName();
+    const ring = names.filter((n) => n !== hub);
+    const r = Math.min(W, H) / 2 - NODE_H;
+    const pos = {};
+    if (hub && names.includes(hub)) pos[hub] = { x: W / 2, y: H / 2 };
+    ring.forEach((n, i) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(ring.length, 1);
+      pos[n] = { x: W / 2 + r * Math.cos(a) * 1.15, y: H / 2 + r * Math.sin(a) };
+    });
+    return pos;
+  }
+
+  // ---- Lines: a full-color SVG written where image() can read it ----
+
+  lines(pos, t) {
+    const hub = this.hubName(), me = this.me();
+    const parts = [];
+    for (const n of Object.keys(pos)) {
+      if (n === me) continue;
+      const a = pos[me], b = pos[n];
+      if (a && b && n !== hub) parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${t.border}" stroke-width="1" stroke-dasharray="2 4"/>`);
+    }
+    if (hub && pos[hub]) {
+      for (const n of Object.keys(pos)) {
+        if (n === hub) continue;
+        const state = this.link(n), a = pos[n], b = pos[hub];
+        const stroke = state === "ok" ? t.accent : state === "late" ? t.working : t.dim;
+        parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${state === "ok" ? 2 : 1.5}"${state === "late" ? ` stroke-dasharray="6 5"` : ""} stroke-opacity="${state === "offline" ? 0.6 : 1}"/>`);
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${parts.join("")}</svg>`;
+  }
+
+  ensureFile(svgText, cx) {
+    const name = `data/machines/graph-${hash(svgText)}.svg`;
+    if (this.svg === svgText || this.writing === name) return;
+    this.writing = name;
+    cx.spawn(async (cx) => {
+      try {
+        await fs.mkdir(`${appHome()}/data/machines`, { recursive: true });
+        await fs.writeFile(`${appHome()}/${name}`, svgText);
+        const old = this.file;
+        this.file = name;
+        this.svg = svgText;
+        if (old && old !== name) fs.rm(`${appHome()}/${old}`).catch(() => {});
+      } catch {}
+      this.writing = null;
+      cx.notify();
+    });
+  }
+
+  // ---- Actions ----
+
+  select(name, cx) {
+    this.selected = name;
+    this.confirm = null;
+    localStorage.setItem("graph.selected", name ?? "");
+    cx.notify();
+  }
+
+  input(key, placeholder, value) {
+    if (!this.inputs.has(key)) {
+      const s = InputState.new({ placeholder });
+      if (value) s.set_value(value);
+      this.inputs.set(key, s);
+    }
+    return this.inputs.get(key);
+  }
+
+  ask(kind, target, cx) {
+    this.confirm = { kind, target, input: InputState.new({ placeholder: `type ${target ?? "none"}` }) };
+    cx.notify();
+  }
+
+  exec(label, cmd, cx, on = null) {
+    if (this.running) return;
+    this.running = label;
+    this.confirm = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let r = null, err = null;
+      try { r = await exec("sh", ["-c", on ? cmd : CLI(cmd)], { ...(on ? { on } : {}), timeout: 240_000 }); } catch (e) { err = String(e?.message ?? e); }
+      const out = (r?.stdout ?? "").trim().split("\n").slice(-4).join("\n");
+      const ok = !err && r?.code === 0 && !/refused|herdr-\w+: /.test(out);
+      notify({ title: ok ? label.replace(/…$/, "") : `${label.replace(/…$/, "")} didn't finish`, body: err ?? out ?? "", level: ok ? "success" : "error" });
+      this.running = null;
+      this.poll(cx);
+      this.view.poll(cx);
+      cx.notify();
+    });
+  }
+
+  moveHub(target, cx) {
+    if (target && !NAME.test(target)) return;
+    this.exec(target ? `Moving the hub to ${target}…` : "Removing the hub…", target ? `herdr-hub use ${target} --yes` : "herdr-hub none --yes", cx);
+  }
+
+  isolate(target, cx) {
+    if (!NAME.test(target)) return;
+    this.exec(`Isolating ${target}…`, `herdr-members isolate ${target} --yes`, cx);
+  }
+
+  restore(target, cx) {
+    if (!NAME.test(target)) return;
+    this.exec(`Letting ${target} back on…`, `herdr-members restore ${target} && herdr-members sync`, cx);
+  }
+
+  setScreen(model, cx) {
+    if (!SCREEN_MODELS.includes(model)) return;
+    this.exec(`Screening with ${model}…`, `herdr-members screen ${model}`, cx);
+  }
+
+  clear(name, cx) {
+    const hub = this.hubName();
+    if (!hub || !NAME.test(name)) return;
+    const body = JSON.stringify({ machine: name });
+    this.exec(`Clearing ${name}'s warnings…`, `curl -sf -m 10 -X POST -H 'Content-Type: application/json' --data '${body}' ${ENGINE}/api/hub/clear`, cx, hub === this.me() ? null : hub);
+  }
+
+  policy(target, reader, kinds, folders, cx) {
+    if (!NAME.test(target) || !NAME.test(reader)) return;
+    if (!kinds.length) return this.exec(`${reader} can't read ${target}…`, `herdr-members policy ${target} ${reader} --none`, cx);
+    this.exec(`Updating who reads ${target}…`, `herdr-members policy ${target} ${reader} --kinds ${kinds.join(",")} --folders ${quote(folders.join(","))}`, cx);
+  }
+
+  // ---- Drawing ----
+
+  render(t, cx) {
+    const pos = this.layout();
+    const svgText = this.lines(pos, t);
+    this.ensureFile(svgText, cx);
+    if (this.selected && !pos[this.selected]) this.selected = null;
+    return h_flex().flex_1().min_h(0)
+      .child(div().id("graph-area").flex_1().min_w(0).h_full().flex().items_center().justify_center().on_click((_e, cx) => this.select(null, cx))
+        .child(div().relative().w(W).h(H).flex_none()
+          .when(Boolean(this.file), (el) => el.child(image(this.file).absolute().left(0).top(0).w(W).h(H)))
+          .children(this.labels(pos, t))
+          .children(Object.entries(pos).map(([n, p]) => this.node(n, p, t)))
+          .when(!this.hubName(), (el) => el.child(this.setHubButton(t)))))
+      .child(v_flex().id("graph-pane").w(PANE_W).flex_none().h_full().min_h(0).bg(t.surface).border_l_1().border_color(t.border).overflow_y_scrollbar()
+        .child(v_flex().gap(14).p(16).children(this.pane(t))));
+  }
+
+  labels(pos, t) {
+    const hub = this.hubName();
+    if (!hub || !pos[hub]) return [];
+    return Object.keys(pos).filter((n) => n !== hub).flatMap((n) => {
+      const a = pos[n], b = pos[hub], state = this.link(n), act = this.activity(n);
+      const text = state === "offline" ? (this.presence(n)?.lastSeen ? `last seen ${ago(this.presence(n).lastSeen)} ago` : "never connected")
+        : act.reads || act.board ? `${act.reads} reads · ${act.board} msgs` : null;
+      if (!text) return [];
+      const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
+      return [div().absolute().left(x - 60).top(y - 9).w(120).flex().justify_center()
+        .child(div().px(6).py(1).rounded(8).bg(t.canvas).border_1().border_color(t.border).text_size(10).text_color(state === "offline" ? t.dim : t.muted).child(text))];
+    });
+  }
+
+  node(name, p, t) {
+    const hub = this.hubName(), me = this.me();
+    const m = this.machineOf(name);
+    const color = (shared("machine.colors") ?? {})[name === me ? "local" : name] ?? t.dim;
+    const warns = this.warningsOf(name).length;
+    const sessions = this.view.sessions?.[m ? this.view.key(m) : ""]?.list?.length;
+    const state = this.link(name);
+    const seen = this.presence(name)?.lastSeen;
+    const sub = [sessions != null ? `${sessions} chat${sessions === 1 ? "" : "s"}` : null, name === hub ? "hub" : state === "ok" ? `seen ${ago(seen)} ago` : state === "late" ? "heartbeat late" : hub ? "offline" : null].filter(Boolean).join(" · ");
+    const big = name === hub;
+    const w = big ? NODE_W + 24 : NODE_W, h = big ? NODE_H + 10 : NODE_H;
+    const sel = this.selected === name;
+    return v_flex().id(`node-${name}`).absolute().left(p.x - w / 2).top(p.y - h / 2).w(w).h(h).justify_center().gap(3).px(12)
+      .rounded(12).bg(t.popover).border_color(sel ? t.accent : this.paused(name) ? t.blocked : t.border).when(sel, (el) => el.border_2()).when(!sel, (el) => el.border_1())
+      .shadow_md().cursor_pointer().hover((s) => s.border_color(t.accent))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.select(sel ? null : name, cx); })
+      .child(h_flex().gap(7).items_center()
+        .child(div().size(9).flex_none().rounded(5).bg(color))
+        .child(div().flex_1().min_w(0).truncate().text_size(big ? 14 : 13).font_semibold().text_color(t.foreground).child(name === me ? `${name} · this computer` : name))
+        .when(warns > 0, (el) => el.child(div().flex_none().min_w(16).h(16).px(4).rounded(8).bg(t.blocked).flex().items_center().justify_center()
+          .text_size(10).font_semibold().text_color(t.solid_foreground).child(String(warns)))))
+      .child(div().truncate().text_size(11).text_color(state === "offline" && hub && name !== hub ? t.working : t.dim).child(sub || " "));
+  }
+
+  setHubButton(t) {
+    return div().id("graph-set-hub").absolute().left(W / 2 - 55).top(H / 2 - 16).w(110).h(32).rounded(16).bg(t.solid).flex().items_center().justify_center()
+      .cursor_pointer().text_size(12).font_semibold().text_color(t.solid_foreground).hover((s) => s.opacity(0.85))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.select(null, cx); })
+      .child("Set a hub");
+  }
+
+  // ---- Side pane ----
+
+  heading(text, t, extra) {
+    return h_flex().justify_between().items_center()
+      .child(div().text_size(11).font_semibold().text_color(t.dim).child(text.toUpperCase()))
+      .when(Boolean(extra), (el) => el.child(extra));
+  }
+
+  button(id, label, t, fn, { primary = false, danger = false, disabled = false } = {}) {
+    return div().id(id).px(10).h(26).flex().items_center().justify_center().rounded(7).text_size(12).font_medium()
+      .bg(primary ? t.solid : t.raised).text_color(danger ? t.blocked : primary ? t.solid_foreground : t.foreground)
+      .when(disabled, (el) => el.opacity(0.45)).when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }))
+      .child(label);
+  }
+
+  chip(id, label, on, t, fn, disabled = false) {
+    return div().id(id).px(9).h(24).flex().items_center().rounded(12).text_size(11.5)
+      .bg(on ? t.solid : t.background).text_color(on ? t.solid_foreground : disabled ? t.dim : t.muted).border_1().border_color(on ? t.solid : t.border)
+      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }))
+      .child(label);
+  }
+
+  confirmBox(t) {
+    const c = this.confirm;
+    const want = c.target ?? "none";
+    const what = c.kind === "hub"
+      ? `Move the hub from ${this.hubName() ?? "none"} to ${want}. Every machine follows the newly signed member list; one that's offline now is sent on when it comes back. Open handoffs stay on their machines and go out again through the new hub.`
+      : `Take ${want} off every machine's member list. The hub drops it, and nobody takes its handoffs or reads until you let it back.`;
+    const go = (cx) => {
+      if (c.input.value().trim() !== want) return;
+      c.kind === "hub" ? this.moveHub(c.target, cx) : this.isolate(c.target, cx);
+    };
+    return v_flex().gap(8).p(12).rounded(10).bg(t.background).border_1().border_color(c.kind === "hub" ? t.accent : t.blocked)
+      .child(div().text_size(12).text_color(t.foreground).child(what))
+      .child(div().text_size(11.5).text_color(t.muted).child(`Type ${want} to go on. The Mac signs the new list, which may ask for Touch ID.`))
+      .child(div().h(30).px(8).rounded(7).bg(t.surface).border_1().border_color(t.border).flex().items_center().child(Input.new(c.input).flex_1().text_size(12.5)))
+      .child(h_flex().gap(6).justify_end()
+        .child(this.button("confirm-cancel", "Cancel", t, (cx) => { this.confirm = null; cx.notify(); }))
+        .child(this.button("confirm-go", c.kind === "hub" ? "Move the hub" : "Isolate", t, go, { primary: c.kind === "hub", danger: c.kind !== "hub" })));
+  }
+
+  pane(t) {
+    const out = [];
+    if (this.running) out.push(h_flex().gap(8).items_center().p(10).rounded(9).bg(t.background).border_1().border_color(t.border)
+      .child(div().text_size(12).text_color(t.muted).child(this.running)));
+    if (this.confirm) out.push(this.confirmBox(t));
+    const n = this.selected;
+    if (!n) return [...out, ...this.setupPane(t)];
+    return [...out, ...this.machinePane(n, t)];
+  }
+
+  hubPicker(t) {
+    const hub = this.hubName(), me = this.me();
+    const option = (name, label, note, disabled) => h_flex().id(`hub-opt-${name ?? "none"}`).gap(8).items_center().px(10).py(7).rounded(8)
+      .bg((name ?? null) === hub ? t.background : t.surface).border_1().border_color((name ?? null) === hub ? t.accent : t.border)
+      .when(!disabled && (name ?? null) !== hub, (el) => el.cursor_pointer().hover((s) => s.border_color(t.accent)).on_click((_e, cx) => this.ask("hub", name, cx)))
+      .child(div().size(8).rounded(4).bg((name ?? null) === hub ? t.accent : t.border))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().text_size(12.5).text_color(disabled ? t.dim : t.foreground).child(label))
+        .when(Boolean(note), (el) => el.child(div().text_size(11).text_color(t.dim).child(note))));
+    return v_flex().gap(6)
+      .child(option(null, "None", "each machine on its own", false))
+      .children(this.names().map((name) => name === me
+        ? option(name, `${name} · this computer`, "listens on 127.0.0.1 only, so it can't be the hub", true)
+        : option(name, name, this.presence(name)?.connected || name === hub ? null : "not connected right now", false)));
+  }
+
+  setupPane(t) {
+    const names = this.names(), hub = this.hubName();
+    const up = names.filter((n) => n === hub || n === this.me() || this.presence(n)?.connected).length;
+    const open = this.board.filter((m) => !m.re && !ENDED.has(m.state?.status)).length;
+    const screen = this.members?.screen ?? "haiku";
+    const warnings = this.view.hub?.warnings ?? [];
+    const isolated = this.setup.isolated ?? [];
+    return [
+      v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Your machines"))
+        .child(div().text_size(12).text_color(t.dim).child(`${names.length} machines · ${up} connected · ${open} open handoff${open === 1 ? "" : "s"}`)),
+      v_flex().gap(8).child(this.heading("Hub", t)).child(this.hubPicker(t)),
+      v_flex().gap(8).child(this.heading("Screening model", t))
+        .child(div().text_size(11.5).text_color(t.dim).child("Screens incoming handoffs on every machine but the Mac, which holds them all for you. It can only hold one, never let one through."))
+        .child(h_flex().gap(6).children(SCREEN_MODELS.map((m) => this.chip(`screen-${m}`, m, m === screen, t, (cx) => m !== screen && this.setScreen(m, cx))))),
+      ...(warnings.length ? [v_flex().gap(6).child(this.heading("Warnings", t)).children(warnings.slice(-8).reverse().map((w) => this.warning(w, t)))] : []),
+      ...(isolated.length ? [v_flex().gap(6).child(this.heading("Isolated", t)).children(isolated.map((m) => h_flex().justify_between().items_center()
+        .child(div().text_size(12.5).text_color(t.foreground).child(m))
+        .child(this.button(`restore-${m}`, "Let back on", t, (cx) => this.restore(m, cx)))))] : []),
+    ];
+  }
+
+  warning(w, t) {
+    return v_flex().gap(1).px(10).py(7).rounded(8).bg(t.background).border_1().border_color(t.border)
+      .child(h_flex().justify_between()
+        .child(div().text_size(12).font_medium().text_color(t.blocked).child(`${w.machine} · ${w.rule.replace("-", " ")}`))
+        .child(div().text_size(11).text_color(t.dim).child(`${ago(w.at)} ago`)))
+      .child(div().text_size(11.5).text_color(t.muted).child(w.detail));
+  }
+
+  machinePane(name, t) {
+    const hub = this.hubName(), me = this.me();
+    const p = this.presence(name), act = this.activity(name), warns = this.warningsOf(name);
+    const m = this.machineOf(name);
+    const role = name === hub ? "the hub" : name === me ? "this computer" : "worker";
+    const status = name === hub ? `the hub · ${(this.view.hub?.members ?? []).filter((x) => x.connected).length} connected`
+      : !hub ? "no hub set"
+      : p?.connected ? `connected to the hub · seen ${ago(p.lastSeen)} ago`
+      : p?.lastSeen ? `not connected · last seen ${ago(p.lastSeen)} ago` : "never connected to the hub";
+    const out = [
+      v_flex().gap(2)
+        .child(div().text_size(15).font_semibold().text_color(t.foreground).child(name))
+        .child(div().text_size(12).text_color(t.dim).child(role)),
+      v_flex().gap(6).child(this.heading("Hub connection", t))
+        .child(div().text_size(12).text_color(p?.connected || name === hub ? t.muted : t.working).child(status))
+        .when(name === hub && Boolean(this.view.hub?.chosen?.url ?? this.view.hub?.url), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(this.view.hub?.chosen?.url ?? this.view.hub?.url)))
+        .child(div().text_size(12).text_color(t.muted).child(`last hour: ${act.reads} reads · ${act.board} board messages`)),
+    ];
+    if (warns.length || this.paused(name)) {
+      out.push(v_flex().gap(6)
+        .child(this.heading("Warnings", t, this.button(`clear-${name}`, this.paused(name) ? "Clear and resume" : "Clear", t, (cx) => this.clear(name, cx))))
+        .when(this.paused(name), (el) => el.child(div().text_size(12).text_color(t.blocked).child("Paused by the hub: its handoffs and reads aren't passed on.")))
+        .children(warns.slice(-6).reverse().map((w) => this.warning(w, t))));
+    }
+    const actions = [];
+    if (name === hub) actions.push(this.button("change-hub", "Change hub…", t, (cx) => this.select(null, cx)));
+    else if (name !== me) actions.push(this.button(`make-hub-${name}`, "Make this the hub", t, (cx) => this.ask("hub", name, cx)));
+    if (name !== me && name !== hub) actions.push(this.button(`isolate-${name}`, "Isolate…", t, (cx) => this.ask("isolate", name, cx), { danger: true }));
+    if (actions.length) out.push(h_flex().gap(6).children(actions));
+    out.push(this.readers(name, t));
+    if (m) out.push(this.view.card(m, t, true));
+    return out;
+  }
+
+  // Who may read this machine, from the signed member list.
+  readers(name, t) {
+    const entry = this.members?.members?.find((x) => x.machine === name);
+    const others = (this.members?.members ?? []).map((x) => x.machine).filter((x) => x !== name);
+    const reads = entry?.reads;
+    const box = v_flex().gap(8).child(this.heading("Who may read it", t, reads ? this.button(`policy-default-${name}`, "Default", t, (cx) => this.exec(`Resetting who reads ${name}…`, `herdr-members policy ${name} --default`, cx)) : null));
+    if (!entry) return box.child(div().text_size(12).text_color(t.dim).child("not in the member list yet"));
+    if (!others.length) return box.child(div().text_size(12).text_color(t.dim).child("no other members"));
+    box.child(div().text_size(11.5).text_color(t.dim).child(reads ? "Only the readers named here. Secrets are never served." : "Every member may read all of ~ but secrets, until you name who may."));
+    return box.children(others.map((r) => {
+      const p = reads ? reads[r] : { kinds: KINDS, folders: ["~"] };
+      const kinds = p?.kinds ?? [];
+      const folders = p?.folders ?? ["~"];
+      const input = this.input(`folders-${name}-${r}`, "~/projects, ~/notes", folders.join(", "));
+      const toggle = (k) => (cx) => this.policy(name, r, kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k], folders, cx);
+      return v_flex().gap(6).p(10).rounded(9).bg(t.background).border_1().border_color(t.border)
+        .child(h_flex().justify_between().items_center()
+          .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(r))
+          .child(div().text_size(11).text_color(t.dim).child(kinds.length ? "" : "can't read")))
+        .child(h_flex().gap(5).children(KINDS.map((k) => this.chip(`kind-${name}-${r}-${k}`, k, kinds.includes(k), t, toggle(k), Boolean(this.running)))))
+        .child(h_flex().gap(6).items_center()
+          .child(div().flex_1().h(28).px(8).rounded(7).bg(t.surface).border_1().border_color(t.border).flex().items_center().child(Input.new(input).flex_1().text_size(12)))
+          .child(this.button(`folders-save-${name}-${r}`, "Save", t, (cx) => {
+            const fs = input.value().split(",").map((f) => f.trim()).filter(Boolean);
+            if (!fs.length || !fs.every((f) => f === "~" || f.startsWith("~/") || f.startsWith("/"))) return notify({ title: "Folders start with ~ or /", level: "warning" });
+            this.policy(name, r, kinds.length ? kinds : KINDS, fs, cx);
+          }, { disabled: Boolean(this.running) })));
+    }));
+  }
+}
