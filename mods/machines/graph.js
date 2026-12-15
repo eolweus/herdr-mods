@@ -42,7 +42,6 @@ export class Graph {
     this.pushedAt = 0;
   }
 
-
   poll(cx) {
     cx.spawn(async (cx) => {
       try { this.members = JSON.parse((await exec("sh", ["-c", MEMBERS], { timeout: 8000 })).stdout).list ?? null; } catch {}
@@ -103,7 +102,6 @@ export class Graph {
     return pos;
   }
 
-
   lines(pos, t) {
     const hub = this.hubName(), me = this.me();
     const parts = [];
@@ -140,7 +138,6 @@ export class Graph {
       cx.notify();
     });
   }
-
 
   select(name, cx) {
     this.selected = name;
@@ -221,7 +218,6 @@ export class Graph {
     this.exec(`Updating who reads ${target}…`, `herdr-members policy ${target} ${reader} --kinds ${kinds.join(",")} --folders ${quote(folders.join(","))}`, cx);
   }
 
-
   render(t, cx) {
     const pos = this.layout();
     const svgText = this.lines(pos, t);
@@ -282,7 +278,6 @@ export class Graph {
       .on_click((_e, cx) => { cx.stop_propagation(); this.select(null, cx); })
       .child("Set a hub");
   }
-
 
   heading(text, t, extra) {
     return h_flex().justify_between().items_center()
