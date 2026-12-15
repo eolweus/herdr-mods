@@ -443,11 +443,12 @@ export class Graph {
     const reads = entry?.reads;
     const mac = name === this.me();
     const busy = Boolean(this.running);
-    const reset = reads ? this.button(`policy-default-${name}`, mac ? "Reset: nobody" : "Reset: everything", t,
+    const atDefault = !reads || (mac && !Object.keys(reads).length);
+    const reset = !atDefault ? this.button(`policy-default-${name}`, mac ? "Reset: nobody" : "Reset: everything", t,
       (cx) => this.exec(`Resetting what others see on ${name}…`, `herdr-members policy ${name} --default`, cx), { disabled: busy }) : null;
     const box = v_flex().gap(8)
       .child(this.heading(`What other machines can see on ${name}`, t, reset))
-      .child(div().text_size(12).text_color(t.muted).child(`Chats on other machines can look into ${name} when you point them at something here. Passwords, keys, tokens and .env files are never shared, whatever you allow.`));
+      .child(div().text_size(12).text_color(t.muted).child(`When a chat on another machine is given a reference to a chat, terminal or file on ${name}, it reads it through the hub, and ${name} checks this list first. Handoffs and ssh aren't affected. Passwords, keys, tokens and .env files are never shared, whatever you allow.`));
     if (!entry) return box.child(div().text_size(12).text_color(t.dim).child(`${name} isn't in the member list yet.`));
     if (!others.length) return box.child(div().text_size(12).text_color(t.dim).child("There are no other machines yet."));
     if (!reads) box.child(div().text_size(12).text_color(t.foreground).child("Nothing is limited yet: every machine can see everything in your home folder. Change anything below to limit it."));
@@ -476,7 +477,8 @@ export class Graph {
       return v_flex().gap(8).p(12).rounded(9).bg(t.background).border_1().border_color(t.border)
         .child(div().text_size(13).font_semibold().text_color(t.foreground).child(summary))
         .child(v_flex().gap(2).children(KINDS.map(option)))
-        .child(!input ? h_flex().gap(8).items_center().pt(2)
+        .when(!kinds.length && !input, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Tick something to let ${r} see it; you'll choose the folders next.`)))
+        .when(kinds.length > 0 || Boolean(input), (el) => el.child(!input ? h_flex().gap(8).items_center().pt(2)
           .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).child(`Only ${where(folders)}`))
           .child(this.button(`folders-edit-${name}-${r}`, "Change folders", t, (cx) => this.edit(key, folders.join(", "), cx), { disabled: busy }))
           : v_flex().gap(6).pt(2)
@@ -490,7 +492,7 @@ export class Graph {
               if (!kinds.length) return notify({ title: `Tick at least one thing ${r} can see first`, level: "warning" });
               this.inputs.delete(key);
               this.policy(name, r, kinds, fs, cx);
-            }, { primary: true, disabled: busy }))));
+            }, { primary: true, disabled: busy })))));
     }));
   }
 }
