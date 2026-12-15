@@ -11,8 +11,8 @@ const CLI = (cmd) => `PATH="$HOME/.local/bin:$PATH" ${cmd} 2>&1`;
 const SCREEN_MODELS = ["haiku", "sonnet", "opus"];
 const KINDS = ["chat", "term", "doc"];
 const ENDED = new Set(["done", "failed", "closed", "rejected", "archived", "refused"]);
-const W = 620, H = 470, NODE_W = 156, NODE_H = 62;
-const PANE_W = 360;
+const W = 340, H = 300, NODE_W = 132, NODE_H = 52;
+const PANE_MAX = 1000;
 const LATE_MS = 5 * 60_000;
 const NAME = /^[\w.-]{1,64}$/;
 
@@ -97,7 +97,7 @@ export class Graph {
     if (hub && names.includes(hub)) pos[hub] = { x: W / 2, y: H / 2 };
     ring.forEach((n, i) => {
       const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(ring.length, 1);
-      pos[n] = { x: W / 2 + r * Math.cos(a) * 1.15, y: H / 2 + r * Math.sin(a) };
+      pos[n] = { x: W / 2 + r * Math.cos(a), y: H / 2 + r * Math.sin(a) };
     });
     return pos;
   }
@@ -223,14 +223,14 @@ export class Graph {
     this.ensureFile(svgText, cx);
     if (this.selected && !pos[this.selected]) this.selected = null;
     return h_flex().flex_1().min_h(0)
-      .child(div().id("graph-area").flex_1().min_w(0).h_full().flex().items_center().justify_center().on_click((_e, cx) => this.select(null, cx))
+      .child(div().id("graph-area").w(W + 40).flex_none().h_full().flex().justify_center().pt(24).border_r_1().border_color(t.border).on_click((_e, cx) => this.select(null, cx))
         .child(div().relative().w(W).h(H).flex_none()
           .when(Boolean(this.file), (el) => el.child(image(this.file).absolute().left(0).top(0).w(W).h(H)))
           .children(this.labels(pos, t))
           .children(Object.entries(pos).map(([n, p]) => this.node(n, p, t)))
           .when(!this.hubName(), (el) => el.child(this.setHubButton(t)))))
-      .child(v_flex().id("graph-pane").w(PANE_W).flex_none().h_full().min_h(0).bg(t.surface).border_l_1().border_color(t.border).overflow_y_scrollbar()
-        .child(v_flex().gap(14).p(16).children(this.pane(t))));
+      .child(v_flex().id("graph-pane").flex_1().min_w(0).h_full().min_h(0).overflow_y_scrollbar()
+        .child(v_flex().w_full().max_w(PANE_MAX).gap(16).px(24).py(20).children(this.pane(t))));
   }
 
   labels(pos, t) {
@@ -255,7 +255,7 @@ export class Graph {
     const sessions = this.view.sessions?.[m ? this.view.key(m) : ""]?.list?.length;
     const state = this.link(name);
     const seen = this.presence(name)?.lastSeen;
-    const sub = [sessions != null ? `${sessions} chat${sessions === 1 ? "" : "s"}` : null, name === hub ? "hub" : state === "ok" ? `seen ${ago(seen)} ago` : state === "late" ? "heartbeat late" : hub ? "offline" : null].filter(Boolean).join(" · ");
+    const sub = [name === me ? "this computer" : null, sessions != null ? `${sessions} chat${sessions === 1 ? "" : "s"}` : null, name === hub ? "hub" : state === "ok" ? `seen ${ago(seen)} ago` : state === "late" ? "heartbeat late" : hub ? "offline" : null].filter(Boolean).join(" · ");
     const big = name === hub;
     const w = big ? NODE_W + 24 : NODE_W, h = big ? NODE_H + 10 : NODE_H;
     const sel = this.selected === name;
@@ -265,7 +265,7 @@ export class Graph {
       .on_click((_e, cx) => { cx.stop_propagation(); this.select(sel ? null : name, cx); })
       .child(h_flex().gap(7).items_center()
         .child(div().size(9).flex_none().rounded(5).bg(color))
-        .child(div().flex_1().min_w(0).truncate().text_size(big ? 14 : 13).font_semibold().text_color(t.foreground).child(name === me ? `${name} · this computer` : name))
+        .child(div().flex_1().min_w(0).truncate().text_size(big ? 14 : 13).font_semibold().text_color(t.foreground).child(name))
         .when(warns > 0, (el) => el.child(div().flex_none().min_w(16).h(16).px(4).rounded(8).bg(t.blocked).flex().items_center().justify_center()
           .text_size(10).font_semibold().text_color(t.solid_foreground).child(String(warns)))))
       .child(div().truncate().text_size(11).text_color(state === "offline" && hub && name !== hub ? t.working : t.dim).child(sub || " "));
@@ -415,7 +415,7 @@ export class Graph {
     if (name !== me && name !== hub) actions.push(this.button(`isolate-${name}`, "Isolate…", t, (cx) => this.ask("isolate", name, cx), { danger: true }));
     if (actions.length) out.push(h_flex().gap(6).children(actions));
     out.push(this.readers(name, t));
-    if (m) out.push(this.view.card(m, t, true));
+    if (m) out.push(this.view.card(m, t));
     return out;
   }
 
