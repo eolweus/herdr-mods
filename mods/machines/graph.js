@@ -146,13 +146,12 @@ export class Graph {
     cx.notify();
   }
 
-  input(key, placeholder, value) {
-    if (!this.inputs.has(key)) {
-      const s = InputState.new({ placeholder });
-      if (value) s.set_value(value);
-      this.inputs.set(key, s);
-    }
-    return this.inputs.get(key);
+  // Input state can't be made while drawing, so a field exists only after its Edit is clicked.
+  edit(key, value, cx) {
+    const s = InputState.new({ placeholder: "~/projects, ~/notes" });
+    s.set_value(value);
+    this.inputs.set(key, s);
+    cx.notify();
   }
 
   ask(kind, target, cx) {
@@ -433,19 +432,23 @@ export class Graph {
       const p = reads ? reads[r] : { kinds: KINDS, folders: ["~"] };
       const kinds = p?.kinds ?? [];
       const folders = p?.folders ?? ["~"];
-      const input = this.input(`folders-${name}-${r}`, "~/projects, ~/notes", folders.join(", "));
+      const key = `folders-${name}-${r}`, input = this.inputs.get(key);
       const toggle = (k) => (cx) => this.policy(name, r, kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k], folders, cx);
       return v_flex().gap(6).p(10).rounded(9).bg(t.background).border_1().border_color(t.border)
         .child(h_flex().justify_between().items_center()
           .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(r))
           .child(div().text_size(11).text_color(t.dim).child(kinds.length ? "" : "can't read")))
         .child(h_flex().gap(5).children(KINDS.map((k) => this.chip(`kind-${name}-${r}-${k}`, k, kinds.includes(k), t, toggle(k), Boolean(this.running)))))
-        .child(h_flex().gap(6).items_center()
+        .child(!input ? h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(`in ${folders.join(", ")}`))
+          .child(this.button(`folders-edit-${name}-${r}`, "Edit", t, (cx) => this.edit(key, folders.join(", "), cx), { disabled: Boolean(this.running) }))
+          : h_flex().gap(6).items_center()
           .child(div().flex_1().h(28).px(8).rounded(7).bg(t.surface).border_1().border_color(t.border).flex().items_center().child(Input.new(input).flex_1().text_size(12)))
           .child(this.button(`folders-save-${name}-${r}`, "Save", t, (cx) => {
             const fs = input.value().split(",").map((f) => f.trim()).filter(Boolean);
             if (!fs.length || !fs.every((f) => f === "~" || f.startsWith("~/") || f.startsWith("/"))) return notify({ title: "Folders start with ~ or /", level: "warning" });
             if (!kinds.length) return notify({ title: `Pick what ${r} may read first`, level: "warning" });
+            this.inputs.delete(key);
             this.policy(name, r, kinds, fs, cx);
           }, { disabled: Boolean(this.running) })));
     }));
