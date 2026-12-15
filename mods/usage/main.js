@@ -93,47 +93,59 @@ export default class Usage extends View {
     return c[machine] ?? (machine === "mac" ? c.local : null) ?? t.accent;
   }
 
+  info(h) {
+    const from = String(h.from ?? "").split("/")[0] || "?";
+    const lines = String(h.body ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+    const title = h.title || lines.shift() || "Handoff";
+    const secs = (Date.now() - Date.parse(h.created)) / 1000;
+    const ago = !Number.isFinite(secs) ? "" : secs < 60 ? "now" : `${left(secs)} ago`;
+    const why = String(h.state?.held ?? "").replace(/^handoffs to \S+ wait for your approval$/, "") || null;
+    return { from, title, preview: lines.join(" "), ago, why };
+  }
+
+  // One notification. `quiet` draws it as a card further back in the stack: same size, no content.
+  card(h, t, open) {
+    const { from, title, preview, ago, why } = this.info(h);
+    const btn = (id, label, primary, fn) => div().id(id).flex_1().h(28).flex().items_center().justify_center().rounded(8).cursor_pointer()
+      .text_size(12).font_semibold().bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+      .hover((s) => s.opacity(0.85)).on_click((e, cx) => { cx.stop_propagation(); fn(e, cx); }).child(label);
+    return v_flex().id(`held-${h.id}`).w_full().gap(6).px(11).py(10).rounded(14).bg(t.popover).border_1().border_color(t.border).shadow_lg()
+      .child(h_flex().gap(6).items_center()
+        .child(div().size(16).flex_none().rounded(5).bg(this.color(from, t)).flex().items_center().justify_center()
+          .text_size(9).font_semibold().text_color(t.solid_foreground).child(from[0].toUpperCase()))
+        .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(`HANDOFF · ${from.toUpperCase()}`))
+        .child(div().flex_none().text_size(10).text_color(t.dim).child(ago)))
+      .child(v_flex().gap(1)
+        .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
+        .when(Boolean(preview), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(preview)))
+        .when(Boolean(why), (el) => el.child(div().truncate().text_size(11).text_color(t.blocked).child(why))))
+      .when(open, (el) => el.child(h_flex().gap(6).pt(2)
+        .child(btn(`held-no-${h.id}`, "Reject", false, (_e, cx) => this.decide(h, false, cx)))
+        .child(btn(`held-ok-${h.id}`, "Approve", true, (_e, cx) => this.decide(h, true, cx)))))
+      .on_click((_e, cx) => {
+        if (this.held.length > 1 && !this.expanded) { this.expanded = true; cx.notify(); }
+        else run("layout.select", { stack: "work-stack", child: "needs-view" });
+      });
+  }
+
   heldStack(t) {
     const n = this.held.length;
-    this.at = Math.min(this.at ?? 0, n - 1);
-    const h = this.held[this.at];
-    const from = String(h.from ?? "").split("/")[0] || "?";
-    const title = h.title || String(h.body ?? "").split("\n").find((l) => l.trim()) || "Handoff";
-    const why = String(h.state?.held ?? "waiting for you").replace(/^handoffs to \S+ wait for your approval$/, "needs your approval");
-    const ago = (() => {
-      const s = Math.max(0, (Date.now() - Date.parse(h.created)) / 1000);
-      return Number.isFinite(s) ? (s < 60 ? "just now" : `${left(s)} ago`) : "";
-    })();
-    const depth = Math.min(n - 1, 2);
-    const step = (d) => (_e, cx) => { this.at = (this.at + d + n) % n; cx.notify(); };
-    const arrow = (id, glyph, d) => div().id(id).size(18).flex().items_center().justify_center().rounded(4).cursor_pointer()
-      .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(step(d)).child(glyph);
-    const btn = (id, label, kind, fn) => div().id(id).h(26).px(10).flex().items_center().justify_center().rounded(6).cursor_pointer().text_size(12)
-      .when(kind === "primary", (el) => el.flex_1().bg(t.solid).text_color(t.solid_foreground).font_semibold())
-      .when(kind === "danger", (el) => el.flex_1().bg(t.raised).text_color(t.blocked).border_1().border_color(t.border))
-      .when(kind === "quiet", (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
-      .when(kind !== "quiet", (el) => el.hover((s) => s.opacity(0.85))).on_click(fn).child(label);
-    const front = v_flex().w_full().gap(7).p(10).rounded(10).bg(t.popover).border_1().border_color(t.border).shadow_md()
-      .child(h_flex().gap(7).items_center()
-        .child(div().size(18).flex_none().rounded(9).bg(this.color(from, t)).flex().items_center().justify_center()
-          .text_size(10).font_semibold().text_color(t.solid_foreground).child(from[0].toUpperCase()))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(`${from} → ${h.machine ?? "mac"}${ago ? ` · ${ago}` : ""}`))
-        .when(n > 1, (el) => el.child(h_flex().flex_none().items_center().gap(1)
-          .child(arrow("held-prev", "‹", -1))
-          .child(div().text_size(11).text_color(t.foreground).font_semibold().child(`${this.at + 1} of ${n}`))
-          .child(arrow("held-next", "›", 1)))))
-      .child(v_flex().gap(2)
-        .child(div().truncate().text_size(13).font_semibold().text_color(t.foreground).child(title))
-        .child(h_flex().gap(5).items_center().min_w(0)
-          .child(div().size(6).flex_none().rounded(3).bg(t.blocked))
-          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(why))))
-      .child(h_flex().gap(6).items_center()
-        .child(btn(`held-ok-${h.id}`, "Approve", "primary", (_e, cx) => this.decide(h, true, cx)))
-        .child(btn(`held-no-${h.id}`, "Reject", "danger", (_e, cx) => this.decide(h, false, cx)))
-        .child(btn(`held-see-${h.id}`, "Details", "quiet", () => run("layout.select", { stack: "work-stack", child: "needs-view" }))));
-    const peeks = Array.from({ length: depth }, (_, i) => depth - i).map((d) => div().absolute().left(d * 7).right(d * 7).top(d * 5).bottom(depth * 5 - d * 5 - 0)
-      .rounded(10).bg(t.popover).border_1().border_color(t.border).opacity(1 - d * 0.25));
-    return v_flex().w_full().relative().pb(depth * 5).children([...peeks, front]);
+    if (n < 2) this.expanded = false;
+    if (this.expanded) {
+      return v_flex().size_full().gap(6)
+        .child(h_flex().justify_between().items_center().px(2)
+          .child(div().text_size(11).font_semibold().text_color(t.muted).child(`${n} handoffs waiting`))
+          .child(div().id("held-less").px(8).py(2).rounded(10).bg(t.raised).cursor_pointer().text_size(10.5).text_color(t.muted)
+            .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.expanded = false; cx.notify(); }).child("Show less")))
+        .child(v_flex().id("held-list").flex_1().min_h(0).gap(6).overflow_y_scrollbar().children(this.held.map((h) => this.card(h, t, true))));
+    }
+    // Like stacked notifications: the newest in front, older ones peeking out below, narrower and fainter.
+    const depth = Math.min(n - 1, 2), peek = 7;
+    const behind = Array.from({ length: depth }, (_, i) => depth - i).map((d) => div().absolute().left(d * 9).right(d * 9).top(d * peek * 3).bottom((depth - d) * peek)
+      .rounded(14).bg(t.popover).border_1().border_color(t.border).opacity(1 - d * 0.3).shadow_md());
+    return v_flex().w_full().gap(4)
+      .child(v_flex().w_full().relative().pb(depth * peek).children([...behind, this.card(this.held[n - 1], t, true)]))
+      .when(n > 1, (el) => el.child(div().w_full().text_center().text_size(10.5).text_color(t.dim).child(`${n - 1} more · click to see all`)));
   }
 
   sections(now) {
@@ -156,7 +168,7 @@ export default class Usage extends View {
     const narrow = (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     const now = Date.now() / 1000;
     const sections = this.sections(now);
-    if (this.held?.length && !narrow) return v_flex().size_full().bg(t.chrome).justify_end().px(10).pb(10).child(this.heldStack(t));
+    if (this.held?.length && !narrow) return v_flex().size_full().bg(t.chrome).justify_end().px(10).pt(8).pb(10).child(this.heldStack(t));
     if (this.held?.length) {
       return v_flex().size_full().bg(t.chrome).items_center().justify_end().pb(8)
         .child(div().id("held-narrow").size(22).rounded(11).bg(t.blocked).flex().items_center().justify_center().cursor_pointer()
