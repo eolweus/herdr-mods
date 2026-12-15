@@ -439,7 +439,8 @@ export default class Machines extends View {
     const s = this.stats[k];
     const err = this.errors[k];
     const offline = m.layout === "unavailable";
-    const dot = offline || err ? t.blocked : s ? t.done : t.dim;
+    // The machine's own colour, as everywhere else; red only when it can't be reached.
+    const dot = offline || err ? t.blocked : (shared("machine.colors") ?? {})[k] ?? (s ? t.done : t.dim);
     const home = s?.ports.find((p) => p.cwd && /^\/(Users|home)\/[^/]+/.test(p.cwd))?.cwd.split("/").slice(0, 3).join("/");
 
     const header = h_flex().gap(10).items_center()
