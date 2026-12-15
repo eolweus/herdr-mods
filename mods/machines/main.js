@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, appHome, checking, exec, layout, machines, panes, readTextFile, run, setShared, shared, spaces, theme, writeTextFile } from "herdr";
-import { Graph } from "./graph.js";
+import { Graph, hubPill } from "./graph.js";
 import { SESSIONS, STATS, agentOf, children, describe, isClaude, isShell, parseSessions, parseStats, terminalOf } from "./stats.js";
 
 const EVERY_MS = 4000;
@@ -448,6 +448,7 @@ export default class Machines extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(8).items_center()
           .child(div().text_size(16).font_semibold().text_color(t.foreground).child(m.name ?? "This computer"))
+          .when(Boolean(this.hub) && (m.name ?? this.hub?.machine) === (this.hub?.chosen?.machine ?? this.hub?.hub), (el) => el.child(hubPill(t)))
           .child(div().size(7).rounded(4).bg(dot)))
         .child(div().text_size(12).text_color(t.dim).truncate()
           .child(offline ? "offline" : s ? `${s.host} · ${s.os} · up ${ago(Date.now() / 1000 - s.boot)}` : err ? `unreachable: ${err}` : "reading…"))
