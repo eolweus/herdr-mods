@@ -78,7 +78,7 @@ function copyRef(cx, p) {
   const tabs = new Map((space.tabs ?? []).map((t) => [t.id, t.name]));
   const refs = panes().filter((x) => tabs.has(x.tab)).map((x) => ({ r: paneRef(x, space), tab: tabs.get(x.tab) })).filter((e) => e.r);
   cx.write_to_clipboard([
-    `Herdr space "${space.name}" (${space.machine ?? "mac"} · ${tilde(place(space)) || "?"}). Read what's in it with:`,
+    `Herdr space "${space.name}" (${space.machine ?? "mac"} · ${tilde(place(space)) || "?"} · ${space.id}). Read what's in it with:`,
     ...refs.map(({ r, tab }) => `- ${r.what}, tab "${tab}": ${r.cmd}`),
   ].join("\n"));
 }

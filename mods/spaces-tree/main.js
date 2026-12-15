@@ -302,6 +302,7 @@ export default class Spaces extends View {
     cx.spawn(async cx => {
       try {
         const list = await this.handoffs.poll();
+        this.openInNamedSpaces(list);
         const json = JSON.stringify(list);
         if (json !== this.hjson) { this.hjson = json; this.hlist = list; cx.notify(); }
       } catch {}
@@ -343,7 +344,23 @@ export default class Spaces extends View {
     ]);
   }
 
-  openHandoff(h, from) {
+  // A handoff sent with --space opens its chat as a tab there, once, if that space is on the same machine.
+  openInNamedSpaces(list) {
+    let done;
+    try { done = new Set(JSON.parse(localStorage.getItem("handoffs.placed") ?? "[]")); } catch { done = new Set(); }
+    const before = done.size;
+    for (const h of list) {
+      const id = `${h.machine ?? ""}/${h.key}`;
+      if (!h.space || done.has(id)) continue;
+      done.add(id);
+      const space = spaces().find((s) => s.id === h.space);
+      if (!space || (space.machine ?? null) !== (h.machine ?? null) || this.handoffs.paneOf(h)) continue;
+      run("tab.new", { mod: "herdr-chat", props: { key: h.key, machine: h.machine, cwd: h.cwd }, space: space.id, name: h.title || undefined, focus: false });
+    }
+    if (done.size !== before) localStorage.setItem("handoffs.placed", JSON.stringify([...done].slice(-500)));
+  }
+
+    openHandoff(h, from) {
     showWork();
     const open = this.handoffs.paneOf(h);
     if (open) return run("pane.focus", { pane: open });
