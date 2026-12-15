@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, resizable_panel, Input, InputState } from "gpui-base";
-import { appHome, exec, home, machines, notify, readTextFile, shared } from "herdr";
+import { appHome, exec, home, machines, notify, openOverlay, readTextFile, shared } from "herdr";
 import * as fs from "fs/promises";
 
 // Everything here talks to herdr-chat: its engine for status, its CLIs for changes, which re-sign the member list.
@@ -42,7 +42,6 @@ export class Graph {
     this.members = null;
     this.setup = {};
     this.board = [];
-    this.inputs = new Map();
     this.confirm = null;
     this.running = null;
     this.file = null;
@@ -154,12 +153,20 @@ export class Graph {
     cx.notify();
   }
 
-  // Input state can't be made while drawing, so a field exists only after its Edit is clicked.
-  edit(key, value, cx) {
-    const s = InputState.new({ placeholder: "~/projects, ~/notes" });
-    s.set_value(value);
-    this.inputs.set(key, s);
-    cx.notify();
+  addFolder(target, reader, kinds, folders) {
+    this.pick = { id: `machines-${Date.now().toString(36)}`, target, reader, kinds, folders };
+    openOverlay({ mod: "folder-picker", kind: "dialog", width: 320, props: { id: this.pick.id, machine: target === this.me() ? null : target, folder: null } });
+  }
+
+  takePick(cx) {
+    const r = shared("folder-picker.result"), p = this.pick;
+    if (!p || r?.id !== p.id) return;
+    this.pick = null;
+    if (!r.folder) return;
+    const f = r.folder.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~").replace(/\/$/, "") || "/";
+    const kept = p.folders.filter((x) => x !== "~" && x !== f);
+    const folders = f === "~" ? ["~"] : [...kept, f];
+    cx.spawn(async (cx) => this.policy(p.target, p.reader, p.kinds, folders, cx));
   }
 
   ask(kind, target, cx) {
@@ -226,6 +233,7 @@ export class Graph {
   }
 
   render(t, cx) {
+    this.takePick(cx);
     const pos = this.layout();
     const svgText = this.lines(pos, t);
     this.ensureFile(svgText, cx);
@@ -461,7 +469,6 @@ export class Graph {
       const p = reads ? reads[r] : { kinds: KINDS, folders: ["~"] };
       const kinds = p?.kinds ?? [];
       const folders = p?.folders ?? ["~"];
-      const key = `folders-${name}-${r}`, input = this.inputs.get(key);
       const toggle = (k) => (cx) => this.policy(name, r, kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k], folders, cx);
       const summary = kinds.length ? `${r} can see ${what(kinds)} ${where(folders)}.` : `${r} can't see anything on ${name}.`;
       const option = (k) => {
@@ -477,22 +484,18 @@ export class Graph {
       return v_flex().gap(8).p(12).rounded(9).bg(t.background).border_1().border_color(t.border)
         .child(div().text_size(13).font_semibold().text_color(t.foreground).child(summary))
         .child(v_flex().gap(2).children(KINDS.map(option)))
-        .when(!kinds.length && !input, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Tick something to let ${r} see it; you'll choose the folders next.`)))
-        .when(kinds.length > 0 || Boolean(input), (el) => el.child(!input ? h_flex().gap(8).items_center().pt(2)
-          .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).child(`Only ${where(folders)}`))
-          .child(this.button(`folders-edit-${name}-${r}`, "Change folders", t, (cx) => this.edit(key, folders.join(", "), cx), { disabled: busy }))
-          : v_flex().gap(6).pt(2)
-          .child(div().text_size(11.5).text_color(t.dim).child("Folders, separated by commas. ~ is your home folder, so ~ alone means all of it."))
-          .child(h_flex().gap(6).items_center()
-            .child(div().flex_1().h(28).px(8).rounded(7).bg(t.surface).border_1().border_color(t.border).flex().items_center().child(Input.new(input).flex_1().text_size(12)))
-            .child(this.button(`folders-cancel-${name}-${r}`, "Cancel", t, (cx) => { this.inputs.delete(key); cx.notify(); }))
-            .child(this.button(`folders-save-${name}-${r}`, "Save", t, (cx) => {
-              const fs = input.value().split(",").map((f) => f.trim()).filter(Boolean);
-              if (!fs.length || !fs.every((f) => f === "~" || f.startsWith("~/") || f.startsWith("/"))) return notify({ title: "Each folder starts with ~ or /", level: "warning" });
-              if (!kinds.length) return notify({ title: `Tick at least one thing ${r} can see first`, level: "warning" });
-              this.inputs.delete(key);
-              this.policy(name, r, kinds, fs, cx);
-            }, { primary: true, disabled: busy })))));
+        .when(!kinds.length, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Tick something to let ${r} see it; you'll choose the folders next.`)))
+        .when(kinds.length > 0, (el) => el.child(v_flex().gap(6).pt(2)
+          .child(div().text_size(11.5).text_color(t.dim).child("Only in these folders:"))
+          .child(h_flex().gap(6).flex_wrap().items_center()
+            .children(folders.map((f) => h_flex().id(`folder-${name}-${r}-${f}`).gap(6).pl(9).pr(folders.length > 1 ? 4 : 9).h(24).items_center().rounded(12)
+              .bg(t.surface).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground)
+              .child(f === "~" ? "your whole home folder" : f)
+              .when(folders.length > 1 && !busy, (el) => el.child(div().id(`folder-x-${name}-${r}-${f}`).size(16).rounded(8).flex().items_center().justify_center()
+                .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.raised))
+                .on_click((_e, cx) => { cx.stop_propagation(); this.policy(name, r, kinds, folders.filter((x) => x !== f), cx); })
+                .child("×")))))
+            .child(this.button(`folder-add-${name}-${r}`, "Add folder…", t, () => this.addFolder(name, r, kinds, folders), { disabled: busy })))));
     }));
   }
 }
