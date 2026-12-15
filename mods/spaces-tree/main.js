@@ -1068,12 +1068,12 @@ export default class Spaces extends View {
     const list = this.grouped(t, collapsed);
     const orphans = collapsed ? null : this.orphanBlock(t);
     if (orphans && this.activeAt >= 0) this.activeAt += 1;
-    // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
+    // Only a switch of space scrolls: rows coming and going above it (handoffs polled in) would pull the list back to its top
+    // while the person reads further down.
     const active = sp.find(p => p.active)?.id;
-    if (active !== this.revealed || this.activeAt !== this.revealedAt) {
+    if (active !== this.revealed && this.activeAt >= 0) {
       this.revealed = active;
-      this.revealedAt = this.activeAt;
-      if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
+      this.scroll.scroll_to_item(this.activeAt);
     }
     return v_flex().id("spaces-panel").size_full().min_h(0).bg(t.chrome).text_size(13)
       .on_mouse_down("right", () => openOverlay({ mod: "space-sections", kind: "popup", width: 200, height: 120, props: { tab: "panel" } }))
@@ -1084,7 +1084,11 @@ export default class Spaces extends View {
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
-        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
+        .on_size_change((size, cx) => {
+          const shrank = size.height < (this.listH ?? 0);
+          this.listH = size.height;
+          if (shrank && this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); }
+        })
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
         .when(Boolean(orphans), (el) => el.child(orphans))
         .children(list))
