@@ -42,7 +42,6 @@ export class Graph {
     this.pushedAt = 0;
   }
 
-  // ---- Data ----
 
   poll(cx) {
     cx.spawn(async (cx) => {
@@ -104,7 +103,6 @@ export class Graph {
     return pos;
   }
 
-  // ---- Lines: a full-color SVG written where image() can read it ----
 
   lines(pos, t) {
     const hub = this.hubName(), me = this.me();
@@ -143,7 +141,6 @@ export class Graph {
     });
   }
 
-  // ---- Actions ----
 
   select(name, cx) {
     this.selected = name;
@@ -211,13 +208,19 @@ export class Graph {
     this.exec(`Clearing ${name}'s warnings…`, `curl -sf -m 10 -X POST -H 'Content-Type: application/json' --data '${body}' ${ENGINE}/api/hub/clear`, cx, hub === this.me() ? null : hub);
   }
 
-  policy(target, reader, kinds, folders, cx) {
+  policy(target, reader, kinds, folders, cx, sure = false) {
     if (!NAME.test(target) || !NAME.test(reader)) return;
+    const was = this.members?.members?.find((x) => x.machine === target)?.reads?.[reader];
+    const wider = kinds.some((k) => !was?.kinds?.includes(k)) || folders.some((f) => !was?.folders?.includes(f));
+    // Letting another machine read the Mac is the one change here worth a second look.
+    if (target === this.me() && wider && !sure) {
+      this.confirm = { kind: "grant", target, reader, kinds, folders };
+      return cx.notify();
+    }
     if (!kinds.length) return this.exec(`${reader} can't read ${target}…`, `herdr-members policy ${target} ${reader} --none`, cx);
     this.exec(`Updating who reads ${target}…`, `herdr-members policy ${target} ${reader} --kinds ${kinds.join(",")} --folders ${quote(folders.join(","))}`, cx);
   }
 
-  // ---- Drawing ----
 
   render(t, cx) {
     const pos = this.layout();
@@ -280,7 +283,6 @@ export class Graph {
       .child("Set a hub");
   }
 
-  // ---- Side pane ----
 
   heading(text, t, extra) {
     return h_flex().justify_between().items_center()
@@ -302,8 +304,20 @@ export class Graph {
       .child(label);
   }
 
+  grantBox(t) {
+    const c = this.confirm;
+    const terms = c.kinds.includes("term");
+    return v_flex().gap(8).p(12).rounded(10).bg(t.background).border_1().border_color(t.blocked)
+      .child(div().text_size(12).text_color(t.foreground).child(`Let ${c.reader} read ${c.kinds.join(", ")} on ${c.target}, in ${c.folders.join(", ")}?`))
+      .when(terms, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child("Terminals show whatever is on screen in them, so they're only served to readers allowed all of ~.")))
+      .child(h_flex().gap(6).justify_end()
+        .child(this.button("grant-cancel", "Cancel", t, (cx) => { this.confirm = null; cx.notify(); }))
+        .child(this.button("grant-go", "Allow", t, (cx) => this.policy(c.target, c.reader, c.kinds, c.folders, cx, true), { danger: true })));
+  }
+
   confirmBox(t) {
     const c = this.confirm;
+    if (c.kind === "grant") return this.grantBox(t);
     const want = c.target ?? "none";
     const what = c.kind === "hub"
       ? `Move the hub from ${this.hubName() ?? "none"} to ${want}. Every machine follows the newly signed member list; one that's offline now is sent on when it comes back. Open handoffs stay on their machines and go out again through the new hub.`
@@ -436,7 +450,8 @@ export class Graph {
           .child(this.button(`folders-save-${name}-${r}`, "Save", t, (cx) => {
             const fs = input.value().split(",").map((f) => f.trim()).filter(Boolean);
             if (!fs.length || !fs.every((f) => f === "~" || f.startsWith("~/") || f.startsWith("/"))) return notify({ title: "Folders start with ~ or /", level: "warning" });
-            this.policy(name, r, kinds.length ? kinds : KINDS, fs, cx);
+            if (!kinds.length) return notify({ title: `Pick what ${r} may read first`, level: "warning" });
+            this.policy(name, r, kinds, fs, cx);
           }, { disabled: Boolean(this.running) })));
     }));
   }
