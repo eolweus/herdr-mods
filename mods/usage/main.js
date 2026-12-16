@@ -88,7 +88,7 @@ export default class Usage extends View {
     const body = JSON.stringify({ id: h.id, approve });
     cx.spawn(async (cx) => {
       try {
-        await exec("sh", ["-c", `curl -sf -m 10 -X POST -H 'Content-Type: application/json' --data '${body}' ${ENGINE}/api/board/approve`], { ...(h.machine ? { on: h.machine } : {}), timeout: 15000 });
+        await exec("sh", ["-c", `curl -sf -m 10 -X POST -H 'Content-Type: application/json' --data '${body}' ${ENGINE}/api/messages/approve`], { ...(h.machine ? { on: h.machine } : {}), timeout: 15000 });
       } catch {}
       cx.timer.after(HELD_MS * 2, () => this.busy.delete(h.id));
       cx.notify();

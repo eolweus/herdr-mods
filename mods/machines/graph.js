@@ -9,7 +9,7 @@ const localName = () => shared("herdr-chat.machine") ?? "local";
 // Everything here talks to herdr-chat: its engine for status, its CLIs for changes, which re-sign the member list.
 const ENGINE = `-H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}`;
 const MEMBERS = `curl -sf -m 5 ${ENGINE}/api/members`;
-const BOARD = `curl -sf -m 5 ${ENGINE}/api/board/list`;
+const MESSAGES = `curl -sf -m 5 ${ENGINE}/api/messages/list`;
 const CLI = (cmd) => `PATH="$HOME/.local/bin:$PATH" ${cmd} 2>&1`;
 const SCREEN_MODELS = ["haiku", "sonnet", "opus"];
 const KINDS = ["chat", "term", "doc"];
@@ -44,7 +44,7 @@ export class Graph {
     this.selected = localStorage.getItem("graph.selected") || null;
     this.members = null;
     this.setup = {};
-    this.board = [];
+    this.messages = [];
     this.confirm = null;
     this.running = null;
     this.file = null;
@@ -55,7 +55,7 @@ export class Graph {
   poll(cx) {
     cx.spawn(async (cx) => {
       try { this.members = JSON.parse((await exec("sh", ["-c", MEMBERS], { timeout: 8000 })).stdout).list ?? null; } catch {}
-      try { this.board = JSON.parse((await exec("sh", ["-c", BOARD], { timeout: 8000 })).stdout).msgs ?? []; } catch {}
+      try { this.messages = JSON.parse((await exec("sh", ["-c", MESSAGES], { timeout: 8000 })).stdout).msgs ?? []; } catch {}
       try { this.setup = JSON.parse((await readTextFile(`${home()}/.config/herdr-chat/setup.json`)) ?? "{}"); } catch { this.setup = {}; }
       cx.notify();
     });
@@ -82,13 +82,13 @@ export class Graph {
   }
 
   activity(name) {
-    let reads = 0, board = 0;
+    let reads = 0, handoffs = 0;
     for (const [pair, a] of Object.entries(this.view.hub?.activity ?? {})) {
       if (!pair.split(">").includes(name)) continue;
       reads += a.reads;
-      board += a.board;
+      handoffs += a.handoffs ?? 0;
     }
-    return { reads, board };
+    return { reads, handoffs };
   }
 
   // "ok", "late" or "offline", for the line between a member and the hub.
@@ -260,7 +260,7 @@ export class Graph {
     return Object.keys(pos).filter((n) => n !== hub).flatMap((n) => {
       const a = pos[n], b = pos[hub], state = this.link(n), act = this.activity(n);
       const text = state === "offline" ? (this.presence(n)?.lastSeen ? `last seen ${ago(this.presence(n).lastSeen)} ago` : "never connected")
-        : act.reads || act.board ? `${act.reads} reads · ${act.board} msgs` : null;
+        : act.reads || act.handoffs ? `${act.reads} reads · ${act.handoffs} msgs` : null;
       if (!text) return [];
       const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
       return [div().absolute().left(x - 60).top(y - 9).w(120).flex().justify_center()
@@ -384,7 +384,7 @@ export class Graph {
   setupPane(t) {
     const names = this.names(), hub = this.hubName();
     const up = names.filter((n) => n === hub || n === this.me() || this.presence(n)?.connected).length;
-    const open = this.board.filter((m) => !m.re && !ENDED.has(m.state?.status)).length;
+    const open = this.messages.filter((m) => !m.re && !ENDED.has(m.state?.status)).length;
     const screen = this.members?.screen ?? "haiku";
     const warnings = this.view.hub?.warnings ?? [];
     const isolated = this.setup.isolated ?? [];
@@ -429,7 +429,7 @@ export class Graph {
       v_flex().gap(6).child(this.heading("Hub connection", t))
         .child(div().text_size(12).text_color(p?.connected || name === hub ? t.muted : t.working).child(status))
         .when(name === hub && Boolean(this.view.hub?.chosen?.url ?? this.view.hub?.url), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(this.view.hub?.chosen?.url ?? this.view.hub?.url)))
-        .child(div().text_size(12).text_color(t.muted).child(`last hour: ${act.reads} reads · ${act.board} board messages`)),
+        .child(div().text_size(12).text_color(t.muted).child(`last hour: ${act.reads} reads · ${act.handoffs} handoff messages`)),
     ];
     if (warns.length || this.paused(name)) {
       out.push(v_flex().gap(6)

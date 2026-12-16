@@ -1,4 +1,4 @@
-// Board handoffs running in each machine's herdr-chat engine, and the pane or handoff that sent each.
+// Handoffs running in each machine's herdr-chat engine, and the pane or handoff that sent each.
 
 import { appHome, exec, home, machines, notify, panes, readTextFile, setShared, shared, spaces } from "herdr";
 
@@ -110,7 +110,7 @@ export class Handoffs {
     return [...this.byMachine.values()].flatMap((m) => m.list);
   }
 
-  // The board names machines by their own name, Herdr by null for this one.
+  // Handoffs name machines by their own name, Herdr by null for this one.
   machineOf(name) {
     return name === this.local ? null : name;
   }
