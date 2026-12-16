@@ -126,7 +126,7 @@ export class Handoffs {
     const machine = this.machineOf(h.from.slice(0, at));
     const where = h.from.slice(at + 1);
     if (where.startsWith("chat:")) {
-      const key = where.slice(5);
+      const key = where.slice(5).replace(/^board:/, "handoff:");
       const up = this.list().find((x) => x.key === key && x.machine === machine);
       if (up) return { handoff: up };
       const p = ps.find((x) => x.mod === "herdr-chat" && this.keyOf(x) === key);
