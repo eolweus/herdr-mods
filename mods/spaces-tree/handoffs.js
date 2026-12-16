@@ -93,7 +93,7 @@ export class Handoffs {
       }
     }));
     const list = this.list();
-    this.alert(list);
+    for (const pane of this.alert(list)) await exec("/bin/zsh", ["-lc", 'exec herdr-app do pane.close "$1"', "zsh", JSON.stringify({ pane })]).catch(() => null);
     for (const [id, at] of this.asked) if (Date.now() - at > ASKED_MS) this.asked.delete(id);
     const ps = panes();
     const json = JSON.stringify(list.map((h) => {
@@ -165,15 +165,21 @@ export class Handoffs {
   }
 
   alert(list) {
-    const next = {};
+    const next = {}, was = this.was ?? {}, ended = [];
+    this.was = {};
     for (const h of list) {
       const id = `${h.machine ?? ""}/${h.key}`;
       next[id] = h.status;
+      // A handoff closed anywhere takes its tab with it; a chat opened in the background can't close its own pane.
+      this.was[id] = this.state(h);
+      const pane = this.primed && was[id] && was[id] !== "closed" && this.was[id] === "closed" ? this.paneOf(h) : null;
+      if (pane) ended.push(pane);
       if (h.status === "blocked" && this.primed && this.status[id] !== "blocked") {
         notify({ title: `Handoff on ${this.label(h.machine)} needs you`, body: h.name ?? h.title ?? h.id, level: "warning" });
       }
     }
     this.status = next;
     this.primed = true;
+    return ended;
   }
 }
