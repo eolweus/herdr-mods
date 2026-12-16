@@ -3,7 +3,7 @@ import { v_flex, Editor, EditorState, ScrollHandle, TextView } from "gpui-base";
 import { appHome, exec, notify, readTextFile, settings, theme, window } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
-import { Layer, markdownBody, parseDocLink, pdfMarks, pdfY, splitBlocks } from "./layer.js";
+import { Layer, linkify, markdownBody, parseDocLink, pdfMarks, pdfY, splitBlocks } from "./layer.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "ico"]);
@@ -254,7 +254,7 @@ ls "$2"`;
       if (this.rendered && this.text !== undefined) {
         this.seek((i) => i);
         return v_flex().id("markdown").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).items_center().px(24).py(20)
-          .children(this.blocks().map((b, i) => div().w_full().max_w(760).pb(12).child(TextView.markdown(`md:${this.path}:${i}:${b.start}`, this.text.slice(b.start, b.end))
+          .children(this.blocks().map((b, i) => div().w_full().max_w(760).pb(12).child(TextView.markdown(`md:${this.path}:${i}:${b.start}`, linkify(this.text.slice(b.start, b.end)))
             .selectable(true).text_size(14).w_full().on_selection_change((sel, cx) => this.selected(sel, b.start, cx)).on_link_click((url, cx) => this.link(url, cx)))));
       }
       const font = settings();
