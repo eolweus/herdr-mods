@@ -9,25 +9,11 @@ export const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
 const PORT = 7777;
 // A machine that stops answering keeps its last list this long, so a blip doesn't drop rows.
 const KEEP_MS = 30000;
-// A close waits for the running turn, then for the board to sync; past this it's given up on.
-const CLOSING_MS = 30 * 60000;
+// A Done click shows as closing until the engine says so; the close reaches it within seconds.
+const ASKED_MS = 60000;
 
 // herdr-chat names a tab after its first line, cut to 40 characters.
 const tabTitle = (s) => { const n = (s ?? "").split("\n")[0].trim(); return n.length > 40 ? `${n.slice(0, 39)}…` : n; };
-export const isHandoffKey = (key) => typeof key === "string" && key.startsWith("board:");
-
-// Handoff ids someone marked done, until their session is gone; the herdr-chat mod writes here too.
-export const closing = () => shared("handoffs.closing") ?? {};
-
-// The same signed close as `board close <id>`: the handoff's machine closes it once its turn ends.
-export async function markDone(h) {
-  setShared("handoffs.closing", { ...closing(), [h.id]: Date.now() });
-  const r = await exec("board", ["close", h.id], { timeout: 60000 }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) }));
-  if (r.code === 0) return;
-  const { [h.id]: _, ...rest } = closing();
-  setShared("handoffs.closing", rest);
-  notify({ title: "Couldn't close the handoff", body: (r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
-}
 
 // A standalone handoff is the person's own work, so its chat gets a space of its own.
 export async function openInOwnSpace(h, props) {
@@ -45,6 +31,30 @@ export class Handoffs {
     this.ends = new Map();
     this.status = {};
     this.local = null;
+    this.asked = new Map();
+  }
+
+  // An engine from before `state` only says when it closed.
+  state(h) {
+    const state = h.state ?? (h.closed ? "closed" : "open");
+    return state === "open" && Date.now() - (this.asked.get(h.id) ?? 0) < ASKED_MS ? "closing" : state;
+  }
+
+  closing(h) {
+    return this.state(h) === "closing";
+  }
+
+  // The engine of the machine that sent it signs the close; the handoff's machine closes it once its turn ends.
+  async markDone(h) {
+    this.asked.set(h.id, Date.now());
+    try {
+      const end = await this.endpoint(this.machineOf(String(h.from ?? "").split("/")[0]));
+      const res = await fetch(`${end.url}/api/handoffs/close`, { method: "POST", headers: { authorization: `Bearer ${end.token}`, "content-type": "application/json" }, body: JSON.stringify({ id: h.id }) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+    } catch (e) {
+      this.asked.delete(h.id);
+      notify({ title: "Couldn't close the handoff", body: String(e?.message ?? e).slice(0, 300), level: "error" });
+    }
   }
 
   async endpoint(machine) {
@@ -84,14 +94,13 @@ export class Handoffs {
     }));
     const list = this.list();
     this.alert(list);
-    const marks = closing();
-    const kept = Object.fromEntries(Object.entries(marks).filter(([id, at]) => Date.now() - at < CLOSING_MS && list.some((h) => h.id === id)));
-    if (Object.keys(kept).length !== Object.keys(marks).length) setShared("handoffs.closing", kept);
+    for (const [id, at] of this.asked) if (Date.now() - at > ASKED_MS) this.asked.delete(id);
     const ps = panes();
-    const json = JSON.stringify(list.map(({ key, machine, id, title, name, status, result, from, cwd, kind, report }) => {
+    const json = JSON.stringify(list.map((h) => {
+      const { key, machine, id, title, name, status, result, from, cwd, kind, report } = h;
       const up = this.parent({ from }, ps);
       const fromMachine = this.machineOf(String(from ?? "").split("/")[0]);
-      return { key, machine, id, title, name, status, result, from, cwd, kind: kind ?? "once", report: report ?? null, label: this.label(machine), fromMachine, fromLabel: this.label(fromMachine), parent: up?.pane ?? null, parentKey: up?.handoff?.key ?? null };
+      return { key, machine, id, title, name, status, result, from, cwd, kind: kind ?? "once", report: report ?? null, state: this.state(h), label: this.label(machine), fromMachine, fromLabel: this.label(fromMachine), parent: up?.pane ?? null, parentKey: up?.handoff?.key ?? null };
     }));
     if (json !== this.shared) { this.shared = json; setShared("handoffs", JSON.parse(json)); }
     return list;
@@ -118,10 +127,8 @@ export class Handoffs {
     const where = h.from.slice(at + 1);
     if (where.startsWith("chat:")) {
       const key = where.slice(5);
-      if (isHandoffKey(key)) {
-        const up = this.list().find((x) => x.key === key && x.machine === machine);
-        return up ? { handoff: up } : null;
-      }
+      const up = this.list().find((x) => x.key === key && x.machine === machine);
+      if (up) return { handoff: up };
       const p = ps.find((x) => x.mod === "herdr-chat" && this.keyOf(x) === key);
       return p ? { pane: p.pane } : null;
     }

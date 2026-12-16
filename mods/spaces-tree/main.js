@@ -3,7 +3,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand, notify } from "herdr";
-import { Handoffs, HANDOFF, kindColor, closing, markDone, openInOwnSpace } from "./handoffs.js";
+import { Handoffs, HANDOFF, kindColor, openInOwnSpace } from "./handoffs.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -383,15 +383,17 @@ export default class Spaces extends View {
     const asking = h.report?.status === "blocked" && !busy;
     const title = h.title || h.name || h.id;
     const note = h.kind !== "once" && !finished && h.report?.note ? h.report.note : null;
-    const shutting = Boolean(closing()[h.id]);
+    const shutting = this.handoffs.closing(h);
     const hovered = this.overHandoff === h.key;
-    const end = shutting
+    const end = this.handoffs.state(h) === "closed"
+      ? div().flex_none().text_size(11.5).text_color(t.dim).child("Closed")
+      : shutting
       ? div().flex_none().text_size(11.5).text_color(t.dim).child(h.status === "working" ? "Closing after this turn…" : "Closing…")
       : hovered
         ? div().id(`handoff-done-${machine}-${h.key}`).flex_none().px(6).h(18).rounded(5).flex().items_center().gap(3)
           .bg(kc + "33").text_color(kc).text_size(11).font_semibold().hover((s) => s.bg(kc + "55"))
           .tooltip("Mark done: close this handoff's session (after its current turn)")
-          .on_click((_e, cx) => { cx.stop_propagation(); markDone(h); cx.notify(); })
+          .on_click((_e, cx) => { cx.stop_propagation(); this.handoffs.markDone(h).then(() => cx.notify()); cx.notify(); })
           .child("✓ Done")
       : asking
         ? div().flex_none().px(5).h(16).rounded(4).flex().items_center().bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child("Asks")
