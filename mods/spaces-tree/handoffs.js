@@ -125,7 +125,7 @@ export class Handoffs {
     const machine = this.machineOf(h.from.slice(0, at));
     const where = h.from.slice(at + 1);
     if (where.startsWith("chat:")) {
-      const key = where.slice(5).replace(/^board:/, "handoff:");
+      const key = where.slice(5);
       const up = this.list().find((x) => x.key === key && x.machine === machine);
       if (up) return { handoff: up };
       const p = ps.find((x) => x.mod === "herdr-chat" && this.keyOf(x) === key);
@@ -226,8 +226,7 @@ export class Handoffs {
   findKey(p) {
     const recorded = Object.entries(this.tabs()).find(([, e]) => e.tab === p.tab)?.[0];
     if (recorded && p.mod === "herdr-chat") return recorded.slice(recorded.indexOf("/") + 1);
-    // A chat open since before herdr-chat renamed board:<id> keys to handoff:<id> may still publish the old one.
-    return shared(`herdr-chat:info:${p.pane}`)?.key?.replace(/^board:/, "handoff:") ?? null;
+    return shared(`herdr-chat:info:${p.pane}`)?.key ?? null;
   }
 
   // The open chat pane showing a handoff, if any: its recorded tab's chat.
