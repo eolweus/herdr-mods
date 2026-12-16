@@ -58,6 +58,13 @@ const LIST_MODS = `cd "$1"; for dir in mods mods-disabled; do [ -d "$dir" ] || c
 
 const READ_SHOT = `for f in ${SHOT_PATHS.join(" ")}; do [ -f "$1/$f" ] && exec base64 < "$1/$f"; done; exit 1`;
 
+// A mod declares its settings in mod.json's "settings"; the chosen values live in mod-settings/<mod>.json.
+const valuesFile = (name) => `${appHome()}/mod-settings/${name}.json`;
+
+async function readValues(name) {
+  try { return JSON.parse(await fs.readFile(valuesFile(name), "utf8")) ?? {}; } catch { return {}; }
+}
+
 const tilde = (p) => p?.replace(/^\/(Users|home)\/[^/]+/, "~");
 
 export default class Plugins extends View {
@@ -75,6 +82,8 @@ export default class Plugins extends View {
     this.wasShown = false;
     this.features = [];
     this.picked = new Set();
+    this.values = {};
+    this.configuring = new Set();
   }
 
   async loadLocal() {
@@ -86,8 +95,9 @@ export default class Plugins extends View {
       const [dir, name, link, shot, manifest, users] = line.split("\t");
       let m = {};
       try { m = JSON.parse(manifest || "{}"); } catch {}
-      return { name, link: link || null, shot: shot === "1", title: m.title ?? null, description: m.description ?? null, enabled: dir === "mods", users: (users ?? "").trim().split(" ").filter((u) => u && u !== name) };
+      return { name, link: link || null, shot: shot === "1", title: m.title ?? null, description: m.description ?? null, enabled: dir === "mods", users: (users ?? "").trim().split(" ").filter((u) => u && u !== name), settings: Array.isArray(m.settings) ? m.settings : [] };
     }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const m of this.mods) if (m.settings.length) this.values[m.name] = await readValues(m.name);
   }
 
   async loadPlugins(m, cx) {
@@ -165,6 +175,52 @@ export default class Plugins extends View {
       if (r.code !== 0) throw new Error(r.stderr.trim() || `${to}/${name}.json already exists`);
       await this.loadLocal();
     }, cx));
+  }
+
+  setValue(mod, key, value, cx) {
+    const next = { ...(this.values[mod.name] ?? {}), [key]: value };
+    this.values[mod.name] = next;
+    cx.notify();
+    cx.spawn(async () => this.act(`settings:${mod.name}`, async () => {
+      await fs.mkdir(`${appHome()}/mod-settings`, { recursive: true });
+      await fs.writeFile(valuesFile(mod.name), JSON.stringify(next, null, 2) + "\n");
+    }, cx));
+  }
+
+  settingControl(mod, s, t) {
+    const value = this.values[mod.name]?.[s.key] ?? s.default;
+    const id = `set-${mod.name}-${s.key}`;
+    const label = (text) => div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(text);
+    const line = (text, right) => h_flex().gap(8).items_center().child(label(text)).child(right);
+    if (s.type === "bool") return line(s.label ?? s.key, this.toggle(id, Boolean(value), false, s.description, (cx) => this.setValue(mod, s.key, !value, cx), t));
+    const options = (s.options ?? []).map((o) => (typeof o === "object" ? o : { value: o, label: String(o) }));
+    if (s.type === "multi") {
+      const on = new Set(Array.isArray(value) ? value : []);
+      return v_flex().gap(4)
+        .child(div().text_size(11).text_color(t.dim).child(s.label ?? s.key))
+        .children(options.map((o) => line(o.label ?? String(o.value), this.toggle(`${id}-${o.value}`, on.has(o.value), false, null,
+          (cx) => this.setValue(mod, s.key, options.map((x) => x.value).filter((v) => (v === o.value ? !on.has(v) : on.has(v))), cx), t))));
+    }
+    if (s.type === "choice") {
+      return v_flex().gap(4)
+        .child(div().text_size(11).text_color(t.dim).child(s.label ?? s.key))
+        .child(h_flex().flex_wrap().gap(4).children(options.map((o) => div().id(`${id}-${o.value}`).px(8).py(2).rounded(6).text_size(11.5).cursor_pointer()
+          .when(o.value === value, (el) => el.bg(t.accent).text_color(t.accent_foreground ?? "#ffffff"))
+          .when(o.value !== value, (el) => el.border_1().border_color(t.border).text_color(t.foreground).hover((x) => x.bg(t.hover)))
+          .on_click((_e, cx) => this.setValue(mod, s.key, o.value, cx)).child(o.label ?? String(o.value)))));
+    }
+    return line(s.label ?? s.key, div().text_size(11.5).text_color(t.dim).child(JSON.stringify(value)));
+  }
+
+  settingsFooter(mod, t) {
+    if (!mod.settings.length) return null;
+    const open = this.configuring.has(mod.name);
+    return v_flex().gap(8).pt(6).border_t_1().border_color(t.border)
+      .child(div().id(`configure-${mod.name}`).text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { open ? this.configuring.delete(mod.name) : this.configuring.add(mod.name); cx.notify(); })
+        .child(open ? "Hide settings" : "Settings…"))
+      .when(open, (el) => el.children(mod.settings.map((s) => this.settingControl(mod, s, t)))
+        .child(div().text_size(10.5).text_color(t.dim).child(`saved in mod-settings/${mod.name}.json`)));
   }
 
   fold(id, cx) {
@@ -248,7 +304,7 @@ export default class Plugins extends View {
       return this.card(`mod-${mod.name}`, {
         shot: mod.shot ? `${mod.enabled ? "mods" : "mods-disabled"}/${mod.name}/screenshot.png` : null,
         title: mod.title ?? mod.name, sub: [mod.name, where].filter(Boolean).join(" · "),
-        description: mod.description, badges, toggle, dim: !mod.enabled,
+        description: mod.description, badges, toggle, dim: !mod.enabled, footer: this.settingsFooter(mod, t),
       }, t);
     });
     return this.gallery("mine", "Your mods", `${mine.filter((m) => m.enabled).length} of ${mine.length} on`, cards, t);
