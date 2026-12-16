@@ -1,6 +1,6 @@
 // Handoffs running in each machine's herdr-chat engine, and the pane or handoff that sent each.
 
-import { appHome, exec, home, machines, notify, panes, readTextFile, setShared, shared, spaces } from "herdr";
+import { appHome, exec, home, machines, notify, panes, readTextFile, setShared, shared, spaces, writeTextFile } from "herdr";
 
 export const HANDOFF = "#a970ff";
 // One-off handoffs are purple, orchestrated ones teal, and standalone ones (the person's own) neutral.
@@ -20,6 +20,25 @@ const doIt = async (cmd, args) => {
   try { return JSON.parse(r.stdout || "{}"); } catch { return { error: (r.stderr || r.stdout || "").trim() }; }
 };
 const idOf = (h) => `${h.machine ?? ""}/${h.key}`;
+
+// Herdr's fetch costs up to a second of CPU per request, which made this 2 s poll most of Herdr's idle CPU;
+// curl doesn't. Its config file keeps the token out of process listings.
+async function curlConfig(machine, token) {
+  const dir = `${appHome()}/data/spaces-tree/curl`;
+  await exec("mkdir", ["-p", "-m", "700", dir]);
+  const path = `${dir}/${machine ?? "local"}.conf`;
+  const text = `header = "authorization: Bearer ${token}"\n`;
+  const old = await readTextFile(path).catch(() => null);
+  if (old !== text) await writeTextFile(path, text, old);
+  return path;
+}
+
+async function curlGet(end, path) {
+  const r = await exec("curl", ["-s", "-m", "5", "-K", end.conf, "-w", "\n%{http_code}", `${end.url}${path}`]);
+  if (r.code !== 0) throw new Error(`curl ${r.code}`);
+  const at = r.stdout.lastIndexOf("\n");
+  return { status: Number(r.stdout.slice(at + 1)), body: r.stdout.slice(0, at) };
+}
 // Which tab shows each handoff, recorded when the tab is opened: "<machine>/<key>" -> { tab, at }.
 const TABS = "handoffs.tabs";
 
@@ -68,7 +87,8 @@ export class Handoffs {
     }
     const r = await exec("sh", ["-c", "cat ~/.config/herdr-chat/token"], { on: machine });
     if (r.code !== 0) return null;
-    const end = { url, token: r.stdout.trim() };
+    const token = r.stdout.trim();
+    const end = { url, token, conf: await curlConfig(machine, token) };
     this.ends.set(machine, end);
     return end;
   }
@@ -80,10 +100,10 @@ export class Handoffs {
       try {
         const end = await this.endpoint(machine);
         if (!end) return;
-        const res = await fetch(`${end.url}/api/handoffs`, { headers: { authorization: `Bearer ${end.token}` } });
+        const res = await curlGet(end, "/api/handoffs");
         if (res.status === 401) this.ends.delete(machine);
-        if (!res.ok) return;
-        const { handoffs } = await res.json();
+        if (res.status !== 200) return;
+        const { handoffs } = JSON.parse(res.body);
         this.byMachine.set(machine, { list: handoffs.map((h) => ({ ...h, machine })), at: Date.now() });
       } catch {
         const was = this.byMachine.get(machine);
