@@ -13,6 +13,8 @@ for dir in "$here"/mods/*/; do
     echo "skipped $name: $target already exists and isn't a link"
     continue
   fi
+  # Replacing a link that already points here would stop Herdr noticing saves to the mod until it restarts.
+  [ "$(readlink "$target")" = "${dir%/}" ] && continue
   ln -sfn "${dir%/}" "$target"
   echo "linked $name"
 done
