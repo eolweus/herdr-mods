@@ -320,6 +320,7 @@ export default class Spaces extends View {
     const roots = new Map();
     for (const h of this.hlist) {
       if (this.ownSpace?.has(h.key)) continue;
+      if (this.handoffs.state(h) === "closed" && !this.handoffs.paneOf(h, ps)) continue;
       let up = this.handoffs.parent(h, ps);
       // A standalone handoff in its own space is drawn as a chat there, so what it sent goes under that chat.
       if (up?.handoff && this.ownSpace?.has(up.handoff.key)) up = { pane: this.handoffs.paneOf(up.handoff, ps) };
