@@ -351,7 +351,7 @@ export default class Spaces extends View {
     const before = done.size;
     for (const h of list) {
       const id = `${h.machine ?? ""}/${h.key}`;
-      if (!h.space || done.has(id)) continue;
+      if (!h.space || done.has(id) || done.has(id.replace("/handoff:", "/board:"))) continue;
       done.add(id);
       // A space on another machine is listed as "<machine>/sp…"; the handoff carries the sp… part.
       const space = spaces().find((s) => s.id === h.space || s.id.endsWith(`/${h.space}`));

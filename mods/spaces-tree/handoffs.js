@@ -143,7 +143,8 @@ export class Handoffs {
 
   // A chat not focused since launch doesn't know its pane id, so publishes no key; its tab still has the handoff's title.
   keyOf(p) {
-    const key = shared(`herdr-chat:info:${p.pane}`)?.key;
+    // A chat open since before herdr-chat renamed board:<id> keys to handoff:<id> may still publish the old one.
+    const key = shared(`herdr-chat:info:${p.pane}`)?.key?.replace(/^board:/, "handoff:");
     if (key || p.mod !== "herdr-chat") return key ?? null;
     const name = spaces().flatMap((s) => s.tabs ?? []).find((t) => t.id === p.tab)?.name;
     return (name && this.list().find((h) => h.title && tabTitle(h.title) === name)?.key) ?? null;
