@@ -144,6 +144,6 @@ A mod lists its settings in its `mod.json`; the chosen values live in `~/.config
 
 ### Usage
 
-`mods/usage`. Claude, Codex and Antigravity subscription use above the sidebar footer, a bar for each limit window and when it resets. Settings: which ones to show, and whether to hide one until it's above 0%. The block grows and shrinks to fit.
+`mods/usage`. Claude, Codex and Antigravity subscription use above the sidebar footer, a bar for each limit window and when it resets. Settings: which ones to show, and whether to hide one until it's above 0%. The button beside the first title shrinks it to one row of rings with each one's icon; click the row to open it again. The block grows and shrinks to fit.
 
 <img src="mods/usage/screenshot.png" width="600" alt="Usage">

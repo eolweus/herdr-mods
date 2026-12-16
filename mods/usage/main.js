@@ -1,4 +1,4 @@
-import { View, div } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import * as fs from "fs/promises";
 import { appHome, checking, exec, layout, machines, readTextFile, run, shared, theme, watchFolder } from "herdr";
@@ -271,14 +271,14 @@ export default class Usage extends View {
       return w ? [row(label, w.used_percentage, w.resets_at, now)] : [];
     });
     const show = new Set(Array.isArray(this.settings.show) ? this.settings.show : SHOW);
-    if (claude.length && show.has("claude")) out.push({ title: "Claude usage", at: this.claude.at, rows: claude });
+    if (claude.length && show.has("claude")) out.push({ key: "claude", title: "Claude usage", at: this.claude.at, rows: claude });
     const codex = (this.codex?.windows ?? []).map((w) => row(span(w.minutes), w.used, w.resets, now));
-    if (codex.length && show.has("codex")) out.push({ title: "Codex usage", at: this.codex.at, rows: codex });
+    if (codex.length && show.has("codex")) out.push({ key: "codex", title: "Codex usage", at: this.codex.at, rows: codex });
     // Antigravity groups models under shared limits; a group nobody has used has no reset time.
     const groups = (this.gemini?.groups ?? []).filter((g) => g.windows?.some((w) => w.resets_at || w.used_percentage));
     const gemini = groups.flatMap((g) => g.windows.map((w) => row(
       `${groups.length > 1 ? `${g.name.replace(/ models$/i, "")} · ` : ""}${GEMINI_WINDOWS[w.window] ?? w.window}`, w.used_percentage, w.resets_at, now)));
-    if (gemini.length && show.has("antigravity")) out.push({ title: "Antigravity usage", at: this.gemini.at, rows: gemini });
+    if (gemini.length && show.has("antigravity")) out.push({ key: "antigravity", title: "Antigravity usage", at: this.gemini.at, rows: gemini });
     return this.settings.hide_unused === false ? out : out.filter((sec) => sec.rows.some((r) => r.pct > 0));
   }
 
@@ -287,10 +287,61 @@ export default class Usage extends View {
     const block = own(layout());
     if (!block?.id || narrow || !this.settings.loaded) return;
     const rows = sections.reduce((n, s) => n + s.rows.length, 0);
-    const want = this.held?.length ? 170 : Math.max(40, 26 + sections.length * 64 - 12 + (rows - sections.length) * 31);
+    const want = this.held?.length ? 170 : this.settings.compact && sections.length ? 56 : Math.max(40, 26 + sections.length * 64 - 12 + (rows - sections.length) * 31);
     if (block.size?.px === want || this.sized === want) return;
     this.sized = want;
     cx.timer.after(0, () => run("layout.resize", { id: block.id, px: want }));
+  }
+
+  // Kept in mod-settings/usage.json with the other settings, so an agent can flip it too.
+  setCompact(on, cx) {
+    this.settings = { ...this.settings, compact: on };
+    cx.notify();
+    cx.spawn(async () => {
+      const file = `${appHome()}/mod-settings/usage.json`;
+      let saved = {};
+      try { saved = JSON.parse(await readTextFile(file)) ?? {}; } catch {}
+      await fs.mkdir(`${appHome()}/mod-settings`, { recursive: true }).catch(() => {});
+      await fs.writeFile(file, JSON.stringify({ ...saved, compact: on }, null, 2) + "\n").catch(() => {});
+    });
+  }
+
+  // GPUI can't draw arcs, so each ring is a tiny SVG written once per percent and color.
+  ring(pct, color, track, cx) {
+    const p = Math.round(pct), rel = `data/usage/ring-${p}-${color.slice(1)}-${track.slice(1)}.svg`;
+    this.rings ??= new Map();
+    if (this.rings.get(rel) === true) return rel;
+    if (!this.rings.has(rel)) {
+      this.rings.set(rel, false);
+      const c = 2 * Math.PI * 15;
+      const body = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="${track}" stroke-width="3"/>`
+        + (p ? `<circle cx="18" cy="18" r="15" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${(c * p) / 100} ${c}" transform="rotate(-90 18 18)"/>` : "") + "</svg>";
+      cx.spawn(async (cx) => {
+        await fs.mkdir(`${appHome()}/data/usage`, { recursive: true }).catch(() => {});
+        await fs.writeFile(`${appHome()}/${rel}`, body).catch(() => {});
+        this.rings.set(rel, true);
+        cx.notify();
+      });
+    }
+    return null;
+  }
+
+  compact(sections, t, color, cx) {
+    const icons = { claude: "icons/claude.svg", codex: "mods/usage/codex.svg", antigravity: "icons/antigravity.svg" };
+    return h_flex().id("usage-compact").size_full().bg(t.chrome).items_center().px(16).gap(14).cursor_pointer()
+      .tooltip("Show usage details").on_click((_e, cx) => this.setCompact(false, cx))
+      .children(sections.map((s) => {
+        const pct = Math.max(...s.rows.map((r) => r.pct));
+        const ring = this.ring(pct, color(pct), t.border, cx);
+        return h_flex().gap(6).items_center()
+          .child(div().size(28).relative().flex_none()
+            .when(Boolean(ring), (el) => el.child(image(ring).absolute().inset_0().size(28)))
+            .child(div().absolute().inset_0().flex().items_center().justify_center()
+              .child(svg(icons[s.key]).size(12).text_color(t.muted))))
+          .child(div().text_size(11.5).font_semibold().text_color(t.foreground).child(`${Math.round(pct)}%`));
+      }))
+      .child(div().flex_1())
+      .child(svg("mods/usage/expand.svg").size(13).text_color(t.dim));
   }
 
   render(cx) {
@@ -308,17 +359,21 @@ export default class Usage extends View {
     }
     if (!sections.length) return div().size_full().bg(t.chrome);
     const color = (p) => (p >= 90 ? t.blocked : p >= 70 ? t.working : t.accent);
+    if (!narrow && this.settings.compact) return this.compact(sections, t, color, cx);
     if (narrow) {
       return v_flex().size_full().bg(t.chrome).items_center().justify_end().pb(6).gap(2)
         .children(sections.flatMap((s) => s.rows).map((r) => div().text_size(10.5).font_semibold().text_color(color(r.pct)).child(`${Math.round(r.pct)}%`)));
     }
     return v_flex().size_full().bg(t.chrome).justify_end().px(16).pb(10).gap(12)
-      .children(sections.map((s) => {
+      .children(sections.map((s, i) => {
         const stale = s.at && now - s.at > 6 * 3600;
         return v_flex().gap(7)
-          .child(h_flex().justify_between().text_size(11).text_color(t.dim)
-            .child(s.title)
-            .when(Boolean(stale), (el) => el.child(`as of ${left(now - s.at)} ago`)))
+          .child(h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
+            .child(div().flex_1().child(s.title))
+            .when(Boolean(stale), (el) => el.child(`as of ${left(now - s.at)} ago`))
+            .when(i === 0, (el) => el.child(div().id("usage-collapse").p(2).rounded(4).cursor_pointer().tooltip("Minimize")
+              .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.setCompact(true, cx))
+              .child(svg("mods/usage/collapse.svg").size(12).text_color(t.dim)))))
           .children(s.rows.map((r) => v_flex().gap(4)
             .child(h_flex().justify_between().items_center().text_size(11.5)
               .child(div().text_color(t.muted).child(r.label))
