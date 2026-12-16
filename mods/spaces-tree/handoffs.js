@@ -213,7 +213,7 @@ export class Handoffs {
     if (changed) setShared(TABS, map);
   }
 
-  // A chat not focused since launch doesn't know its pane id, so publishes no key; its tab still has the handoff's title.
+  // Its recorded tab says which handoff a chat shows; a chat opened some other way says once it has been focused.
   // Every handoff asks about every pane several times a render; doing that work each time made renders time out.
   keyOf(p) {
     const now = Date.now();
@@ -224,11 +224,10 @@ export class Handoffs {
   }
 
   findKey(p) {
+    const recorded = Object.entries(this.tabs()).find(([, e]) => e.tab === p.tab)?.[0];
+    if (recorded && p.mod === "herdr-chat") return recorded.slice(recorded.indexOf("/") + 1);
     // A chat open since before herdr-chat renamed board:<id> keys to handoff:<id> may still publish the old one.
-    const key = shared(`herdr-chat:info:${p.pane}`)?.key?.replace(/^board:/, "handoff:");
-    if (key || p.mod !== "herdr-chat") return key ?? null;
-    const name = spaces().flatMap((s) => s.tabs ?? []).find((t) => t.id === p.tab)?.name;
-    return (name && this.list().find((h) => h.title && tabTitle(h.title) === name)?.key) ?? null;
+    return shared(`herdr-chat:info:${p.pane}`)?.key?.replace(/^board:/, "handoff:") ?? null;
   }
 
   // The open chat pane showing a handoff, if any: its recorded tab's chat.
