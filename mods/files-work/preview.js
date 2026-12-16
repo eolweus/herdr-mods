@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { v_flex, Editor, EditorState, ScrollHandle, TextView } from "gpui-base";
-import { appHome, exec, readTextFile, settings, theme, window } from "herdr";
+import { appHome, exec, notify, readTextFile, settings, theme, window } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { Layer, markdownBody, parseDocLink, pdfMarks, pdfY, splitBlocks } from "./layer.js";
@@ -70,6 +70,7 @@ export class Preview {
     if (/^(https?|mailto):/i.test(url)) return cx.open_url(url);
     const doc = parseDocLink(url);
     if (doc) return this.onOpen?.(doc);
+    if (url.startsWith("herdr-wiki:")) return void cx.spawn(async () => this.openWiki(url.slice(11)));
     const raw = url.replace(/^file:\/\//, ""), hash = raw.indexOf("#");
     const target = decodeURIComponent(hash >= 0 ? raw.slice(0, hash) : raw), anchor = hash >= 0 ? decodeURIComponent(raw.slice(hash + 1)) : null;
     const dir = this.path.slice(0, this.path.lastIndexOf("/"));
@@ -78,6 +79,20 @@ export class Preview {
     const path = !target ? this.path : absolute ? target : resolvePath(dir, target.replace(/^\//, ""));
     if (path === this.path) { if (anchor) { this.anchor = anchor; cx.notify(); } return; }
     this.onOpen?.({ path, on: this.on, anchor });
+  }
+
+  // Like Obsidian: beside this file first, else anywhere in the vault (the folder above with .obsidian, or this file's folder).
+  async openWiki(ref) {
+    const hash = ref.indexOf("#");
+    const name = decodeURIComponent(hash >= 0 ? ref.slice(0, hash) : ref), anchor = hash >= 0 ? decodeURIComponent(ref.slice(hash + 1)) : null;
+    const dir = this.path.slice(0, this.path.lastIndexOf("/"));
+    const script = 'dir=$1 name=$2; for f in "$dir/$name.md" "$dir/$name"; do [ -f "$f" ] && { echo "$f"; exit; }; done; '
+      + 'root=$dir; while [ "$root" != / ] && [ ! -d "$root/.obsidian" ]; do root=$(dirname "$root"); done; [ "$root" = / ] && root=$dir; '
+      + 'find "$root" -name ".*" -prune -o -type f \\( -path "*/$name.md" -o -path "*/$name" \\) -print 2>/dev/null | head -1';
+    const r = await exec("sh", ["-c", script, "sh", dir, name], { on: this.on }).catch(() => null);
+    const path = r?.stdout.trim();
+    if (path) this.onOpen?.({ path, on: this.on, anchor });
+    else notify({ title: "Note not found", body: `No ${name}.md in this file's vault`, level: "info" });
   }
 
   // Scrolls to `this.anchor`'s heading once the text is in; `child` maps a block to its child in the scroll area.

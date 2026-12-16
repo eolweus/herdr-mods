@@ -162,6 +162,11 @@ const DOC_REF = /Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*he
 const linkDocRefs = (md) => md.replace(DOC_REF, (_m, name, where, target) =>
   `[${name.replace(/\\(.)/g, "$1").replace(/[[\]]/g, "\\$&")}](herdr-doc:${encodeURIComponent(target)} "${where.replace(/"/g, "'")}")`);
 
+// Obsidian's [[note]], [[note#heading]] and [[note|label]], found by name when clicked (preview.js wikiTarget).
+const WIKI = /(?<!!)\[\[([^\[\]|#\n]+)(#[^\[\]|\n]*)?(?:\|([^\[\]\n]+))?\]\]/g;
+const linkWiki = (md) => md.replace(WIKI, (_m, name, heading, label) =>
+  `[${(label ?? name).replace(/[[\]]/g, "\\$&")}](herdr-wiki:${encodeURIComponent(name.trim())}${heading ? `#${encodeURIComponent(heading.slice(1))}` : ""})`);
+
 export function parseDocLink(url) {
   if (!url.startsWith("herdr-doc:")) return null;
   const m = decodeURIComponent(url.slice(10)).match(/^([^:]+):(.*?)(?::(\d+))?$/);
@@ -181,7 +186,7 @@ export function markdownBody(id, text, layer, t, scroll, select, onSelect, onLin
     layer.childOf[i] = children.length;
     for (const h of mine) if (h.start >= b.start) h.block = i;
     const view = mine.reduce((el, h) => el.highlight_range(Math.max(h.start, b.start) - b.start, Math.min(h.end, b.end) - b.start, tint(t, h, h === cur ? "88" : "3a")),
-      TextView.markdown(`${id}:${i}:${b.start}`, mine.length ? text.slice(b.start, b.end) : linkDocRefs(text.slice(b.start, b.end))).selectable(true).text_size(14).w_full()
+      TextView.markdown(`${id}:${i}:${b.start}`, mine.length ? text.slice(b.start, b.end) : linkWiki(linkDocRefs(text.slice(b.start, b.end)))).selectable(true).text_size(14).w_full()
         .on_selection_change((sel, cx) => onSelect(sel, b.start, cx)).map((el) => (onLink ? el.on_link_click(onLink) : el)));
     children.push(div().w_full().max_w(760).pb(12).child(view));
     const notes = mine.filter((h) => h.end <= b.end && h.note);
