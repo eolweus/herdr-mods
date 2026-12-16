@@ -34,7 +34,6 @@ export default class SidebarNav extends View {
     this.features = [];
     const load = (cx) => cx.spawn(async (cx) => { this.features = await newFeatures(); cx.notify(); });
     load(cx);
-    cx.timer.every(1000, (cx) => cx.notify());
     cx.timer.every(60000, load);
   }
 
