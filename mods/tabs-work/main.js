@@ -4,7 +4,7 @@ import { spaces, panes, agents, terminals, machines, run, openOverlay, theme, wi
 
 // Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
 function paneMachine(p) {
-  const info = p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`);
+  const info = p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane];
   if (info) return info.machine ?? null;
   const t = p.terminal && terminals().find((x) => x.address === p.terminal);
   const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
@@ -185,9 +185,9 @@ export default class Tabs extends View {
     const item = (c, i) => {
       const chats = panes().filter(p => p.tab === c.id && p.mod === "herdr-chat");
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
-      const chat = chats.length ? shared(`herdr-chat:pane:${chats[0].pane}`) ?? {} : null;
+      const chat = chats.length ? shared("herdr-chat:panes")?.[chats[0].pane] ?? {} : null;
       const program = lead?.program ?? (!chat ? null : chat.backend === "agy" ? { icon: "icons/antigravity.svg", tint: false } : panes().find(p => p.program?.key === "claude")?.program ?? { icon: "icons/claude.svg", tint: true });
-      c = { ...c, status: urgent(c.status, ...chats.map(p => shared(`herdr-chat:pane:${p.pane}`)?.status)) };
+      c = { ...c, status: urgent(c.status, ...chats.map(p => shared("herdr-chat:panes")?.[p.pane]?.status)) };
       const name = label(c, lead);
       const over = this.drag?.moving && this.drag.over?.i === i ? this.drag.over : null;
       return h_flex().id(`tab-${c.id}`).relative().h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)

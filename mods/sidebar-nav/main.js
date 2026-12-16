@@ -15,7 +15,7 @@ function find(node, id) {
 
 // Chats publish their status to shared state; terminals report theirs; handoffs run without a pane.
 function waiting() {
-  const ps = panes().filter((p) => (p.mod === "herdr-chat" ? shared(`herdr-chat:pane:${p.pane}`)?.status : p.terminal ? p.status : null) === "blocked").length;
+  const ps = panes().filter((p) => (p.mod === "herdr-chat" ? shared("herdr-chat:panes")?.[p.pane]?.status : p.terminal ? p.status : null) === "blocked").length;
   return ps + (shared("handoffs") ?? []).filter((h) => h.status === "blocked").length;
 }
 

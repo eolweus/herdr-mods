@@ -82,12 +82,12 @@ const modelName = (id) => {
 const flag = (args, name) => new RegExp(`--${name}[= ](\\S+)`).exec(args ?? "")?.[1] ?? null;
 const ENTRY = { "claude-desktop": "Claude app", cli: "Terminal", "sdk-ts": "Agent SDK", "sdk-py": "Agent SDK" };
 
-// herdr-chat panes publish their session to shared "herdr-chat:info:<pane>".
+// herdr-chat panes publish their session to shared "herdr-chat:chats" (by pane).
 function herdrChats(machine) {
   const out = new Map();
   for (const p of panes()) {
     if (p.mod !== "herdr-chat") continue;
-    const info = shared(`herdr-chat:info:${p.pane}`);
+    const info = shared("herdr-chat:chats")?.[p.pane];
     if (info?.session && (info.machine ?? null) === machine) out.set(info.session, { pane: p.pane, tab: p.tab, info });
   }
   return out;

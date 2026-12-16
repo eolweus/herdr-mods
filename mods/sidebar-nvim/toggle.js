@@ -48,7 +48,7 @@ const localId = (id) => id?.replace(/^[^/]+\//, "");
 function paneCwd(p) {
   if (!p) return null;
   if (p.mod !== "herdr-chat") return p.cwd ?? null;
-  const c = shared(`herdr-chat:pane:${p.pane}`);
+  const c = shared("herdr-chat:panes")?.[p.pane];
   return c?.cwd ?? c?.folder ?? null;
 }
 

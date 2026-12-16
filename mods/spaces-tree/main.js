@@ -74,7 +74,7 @@ export const machineColor = (m) => (shared("machine.colors") ?? {})[m ?? "local"
 
 // Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
 export function paneMachine(p) {
-  const info = p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`);
+  const info = p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane];
   if (info) return info.machine ?? null;
   const t = p.terminal && terminals().find((x) => x.address === p.terminal);
   const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
@@ -118,7 +118,7 @@ function chatAgents(sp, handoffs, keys) {
   const where = new Map();
   for (const w of sp) for (const tb of w.tabs ?? []) where.set(tb.id, { space: w.id, tab: tb });
   return panes().filter((p) => p.mod === "herdr-chat" && where.has(p.tab) && !keys.has(handoffs.keyOf(p))).map((p) => {
-    const c = shared(`herdr-chat:pane:${p.pane}`) ?? {};
+    const c = shared("herdr-chat:panes")?.[p.pane] ?? {};
     const { space, tab } = where.get(p.tab);
     return {
       address: `chat:${p.pane}`, pane: p.pane, space, tab: tab.id, tab_name: tab.name, title: c.title ?? "",

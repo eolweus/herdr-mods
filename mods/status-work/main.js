@@ -9,8 +9,8 @@ const where = (address) => (address.includes("/") ? address.split("/")[0] : null
 // Herdr's agents plus herdr-chat panes, which Herdr can't see; a chat runs on its engine's machine.
 function everyAgent() {
   const chats = panes().filter((p) => p.mod === "herdr-chat").map((p) => ({
-    machine: shared(`herdr-chat:info:${p.pane}`)?.machine ?? null,
-    status: shared(`herdr-chat:pane:${p.pane}`)?.status ?? "idle",
+    machine: shared("herdr-chat:chats")?.[p.pane]?.machine ?? null,
+    status: shared("herdr-chat:panes")?.[p.pane]?.status ?? "idle",
   }));
   return [...agents().map((a) => ({ machine: where(a.address), status: a.status })), ...chats];
 }

@@ -226,7 +226,7 @@ export class Handoffs {
   findKey(p) {
     const recorded = Object.entries(this.tabs()).find(([, e]) => e.tab === p.tab)?.[0];
     if (recorded && p.mod === "herdr-chat") return recorded.slice(recorded.indexOf("/") + 1);
-    return shared(`herdr-chat:info:${p.pane}`)?.key ?? null;
+    return shared("herdr-chat:chats")?.[p.pane]?.key ?? null;
   }
 
   // The open chat pane showing a handoff, if any: its recorded tab's chat.

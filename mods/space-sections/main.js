@@ -57,9 +57,9 @@ const spaceOf = (pane) => {
 function paneRef(x, space) {
   const m = space?.machine ?? localName();
   if (x.mod === "herdr-chat") {
-    const c = shared(`herdr-chat:info:${x.pane}`);
+    const c = shared("herdr-chat:chats")?.[x.pane];
     if (!c?.key) return null;
-    const title = c.title ?? shared(`herdr-chat:pane:${x.pane}`)?.title ?? "untitled";
+    const title = c.title ?? shared("herdr-chat:panes")?.[x.pane]?.title ?? "untitled";
     return { what: `chat "${title}" (${m} · ${c.folder ?? "?"})`, cmd: `${READER} chat ${m}:${c.key}` };
   }
   if (!x.terminal) return null;

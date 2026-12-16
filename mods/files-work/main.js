@@ -267,7 +267,7 @@ export default class Files extends View {
   // herdr-chat keeps a chat's related docs; it picks requests for its pane off "herdr-chat:attach".
   attach(path) {
     const f = focused();
-    const chats = panes().filter((p) => p.mod === "herdr-chat" && p.tab === f?.tab && shared(`herdr-chat:info:${p.pane}`));
+    const chats = panes().filter((p) => p.mod === "herdr-chat" && p.tab === f?.tab && shared("herdr-chat:chats")?.[p.pane]);
     const chat = chats.find((p) => p.pane === f.pane) ?? chats[0];
     if (!chat) return notify({ title: "No chat to attach to", body: "Open the chat this doc belongs to in this tab first", level: "error" });
     const queue = (shared("herdr-chat:attach") ?? []).filter((q) => Date.now() - (q.at ?? 0) < 60000);

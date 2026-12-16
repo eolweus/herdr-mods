@@ -10,7 +10,7 @@ import { panes, props, run, theme, home, layout, shared, setShared, terminals, m
 
 // Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
 function paneMachine(p) {
-  const info = p.mod === "herdr-chat" && shared(`herdr-chat:info:${p.pane}`);
+  const info = p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane];
   if (info) return info.machine ?? null;
   const t = p.terminal && terminals().find((x) => x.address === p.terminal);
   const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
@@ -120,7 +120,7 @@ export default class Pane extends View {
     const p = this.me();
     if (!p) return div();
     // Chat panes aren't terminals, so they report their folder and status through shared state.
-    const chat = p.mod === "herdr-chat" ? shared(`herdr-chat:pane:${p.pane}`) ?? {} : null;
+    const chat = p.mod === "herdr-chat" ? shared("herdr-chat:panes")?.[p.pane] ?? {} : null;
     const agy = chat?.backend === "agy";
     const name = chat ? (agy ? "Antigravity" : "Claude") : ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = agy ? image("icons/antigravity.svg").size(14).flex_none() : chat ? svg("icons/claude.svg").size(14).flex_none().text_color(t.accent) : icon(p.program, 14, t.dim);

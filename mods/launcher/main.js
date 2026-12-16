@@ -101,7 +101,7 @@ export default class Launcher extends View {
     const x = pane && panes().find((y) => y.pane === pane);
     if (!x) return null;
     if (x.mod !== "herdr-chat") return x.cwd;
-    const c = shared(`herdr-chat:pane:${pane}`) ?? {};
+    const c = shared("herdr-chat:panes")?.[pane] ?? {};
     if (c.cwd) return c.cwd;
     // Chats from before `cwd` was published only share the folder with ~ for home.
     return c.folder?.startsWith("~") && this.home ? this.home + c.folder.slice(1) : c.folder || null;
