@@ -6,8 +6,14 @@ import { home, readTextFile, run, setShared, shared } from "herdr";
 export const FEATURES = () => `${home()}/.local/state/herdr-claude/claude-code-features/features.json`;
 export const REVIEWED = "claude-features:reviewed";
 
+// reviewed.json beside features.json maps ids to why they're settled, so an agent can mark them too.
+export async function settled() {
+  try { return JSON.parse((await readTextFile(FEATURES().replace(/features\.json$/, "reviewed.json"))) ?? "{}") ?? {}; } catch { return {}; }
+}
+
 export async function readFeatures() {
-  try { return JSON.parse((await readTextFile(FEATURES())) ?? "[]"); } catch { return []; }
+  const off = await settled();
+  try { return JSON.parse((await readTextFile(FEATURES())) ?? "[]").filter((f) => !(f.id in off)); } catch { return []; }
 }
 
 export const pending = (list) => list.filter((f) => !(shared(REVIEWED) ?? []).includes(f.id));

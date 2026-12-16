@@ -23,8 +23,11 @@ function waiting() {
 // The Plugins page lists these; its tab counts the ones not reviewed yet.
 async function newFeatures() {
   try {
-    const list = JSON.parse((await readTextFile(`${home()}/.local/state/herdr-claude/claude-code-features/features.json`)) ?? "[]");
-    return list.map((f) => f.id);
+    const dir = `${home()}/.local/state/herdr-claude/claude-code-features`;
+    const list = JSON.parse((await readTextFile(`${dir}/features.json`)) ?? "[]");
+    let off = {};
+    try { off = JSON.parse((await readTextFile(`${dir}/reviewed.json`)) ?? "{}") ?? {}; } catch {}
+    return list.map((f) => f.id).filter((id) => !(id in off));
   } catch { return []; }
 }
 
