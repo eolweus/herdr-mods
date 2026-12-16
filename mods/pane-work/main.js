@@ -9,8 +9,8 @@ import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layout, shared, setShared, terminals, machines, nextCommand, notify } from "herdr";
 
 // Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
-function paneMachine(p) {
-  const info = p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane];
+function paneMachine(p, chats) {
+  const info = p.mod === "herdr-chat" && (chats ?? shared("herdr-chat:chats"))?.[p.pane];
   if (info) return info.machine ?? null;
   const t = p.terminal && terminals().find((x) => x.address === p.terminal);
   const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));

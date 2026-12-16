@@ -84,10 +84,10 @@ const ENTRY = { "claude-desktop": "Claude app", cli: "Terminal", "sdk-ts": "Agen
 
 // herdr-chat panes publish their session to shared "herdr-chat:chats" (by pane).
 function herdrChats(machine) {
-  const out = new Map();
+  const out = new Map(), chats = shared("herdr-chat:chats") ?? {};
   for (const p of panes()) {
     if (p.mod !== "herdr-chat") continue;
-    const info = shared("herdr-chat:chats")?.[p.pane];
+    const info = chats[p.pane];
     if (info?.session && (info.machine ?? null) === machine) out.set(info.session, { pane: p.pane, tab: p.tab, info });
   }
   return out;

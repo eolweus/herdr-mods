@@ -73,8 +73,9 @@ const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b
 export const machineColor = (m) => (shared("machine.colors") ?? {})[m ?? "local"] ?? null;
 
 // Where a pane's program runs: a chat on its engine's machine, the launcher's ssh terminals on their host, else the pane's own machine.
-export function paneMachine(p) {
-  const info = p.mod === "herdr-chat" && shared("herdr-chat:chats")?.[p.pane];
+// shared() copies the whole chats map on each call, so a loop over panes passes it in.
+export function paneMachine(p, chats) {
+  const info = p.mod === "herdr-chat" && (chats ?? shared("herdr-chat:chats"))?.[p.pane];
   if (info) return info.machine ?? null;
   const t = p.terminal && terminals().find((x) => x.address === p.terminal);
   const host = sshHost(t?.foreground?.argv) ?? sshHost(t?.argv?.slice(t.argv.findIndex((a) => a.startsWith("exec ssh ")) + 1).slice(1));
@@ -117,8 +118,9 @@ export const chatProgram = (backend) => backend === "agy"
 function chatAgents(sp, handoffs, keys) {
   const where = new Map();
   for (const w of sp) for (const tb of w.tabs ?? []) where.set(tb.id, { space: w.id, tab: tb });
+  const chatPanes = shared("herdr-chat:panes") ?? {};
   return panes().filter((p) => p.mod === "herdr-chat" && where.has(p.tab) && !keys.has(handoffs.keyOf(p))).map((p) => {
-    const c = shared("herdr-chat:panes")?.[p.pane] ?? {};
+    const c = chatPanes[p.pane] ?? {};
     const { space, tab } = where.get(p.tab);
     return {
       address: `chat:${p.pane}`, pane: p.pane, space, tab: tab.id, tab_name: tab.name, title: c.title ?? "",
@@ -233,9 +235,10 @@ export default class Spaces extends View {
     const now = Date.now();
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
-    const due = this.due(now, sp, panes());
+    const ps = panes(), chats = shared("herdr-chat:chats");
+    const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
-    const where = JSON.stringify(sp.map((s) => this.spaceMachines(s)));
+    const where = JSON.stringify(sp.map((s) => this.spaceMachines(s, ps, chats)));
     const moved = where !== this.where;
     this.where = where;
     if (moved || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now)) cx.notify();
@@ -870,11 +873,11 @@ export default class Spaces extends View {
       .children(colors.map((c) => div().flex_1().rounded(2).bg(c ?? t.dim)));
   }
 
-  spaceMachines(w) {
+  spaceMachines(w, ps = panes(), chats = shared("herdr-chat:chats")) {
     const tabs = new Set((w.tabs ?? []).map((tb) => tb.id));
     const out = [w.machine ?? null];
-    for (const p of panes()) if (tabs.has(p.tab)) {
-      const m = paneMachine(p);
+    for (const p of ps) if (tabs.has(p.tab)) {
+      const m = paneMachine(p, chats);
       if (!out.includes(m)) out.push(m);
     }
     return out;

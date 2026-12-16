@@ -196,7 +196,7 @@ export class FileTab {
 
   // The chat a layer's highlights came from, else a chat in this tab.
   chatPane(p) {
-    const all = panes(), info = (x) => x.mod === "herdr-chat" && shared("herdr-chat:chats")?.[x.pane];
+    const all = panes(), chats = shared("herdr-chat:chats") ?? {}, info = (x) => x.mod === "herdr-chat" && chats[x.pane];
     const want = p?.layer?.chat;
     const mine = want && all.find((x) => info(x)?.key === want);
     if (mine) return mine.pane;
