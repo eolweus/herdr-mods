@@ -167,6 +167,9 @@ export default class Spaces extends View {
     try { this.sort = localStorage.getItem("spaces.sort") === "project" ? "project" : "machine"; } catch { this.sort = "machine"; }
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
+    // A reload in place keeps fields, and a poll it cut off never cleared its flag.
+    this.polling = false;
+    this.refreshing = false;
     this.handoffs = new Handoffs();
     this.hlist = [];
     this.pollHandoffs(cx);
