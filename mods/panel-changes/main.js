@@ -21,10 +21,10 @@ export default class PanelChanges extends View {
       const mod = panes().find((p) => p.pane === focused()?.pane)?.mod;
       if (mod) run(`${mod}.focus`);
     } else if (panel) {
-      // tabs-work hides the Claude panel again in a tab without a Claude session.
+      // tabs-work hides the Context panel again in a tab without an agent session.
       const tab = focused()?.tab;
-      const claude = panes().some((p) => p.tab === tab && p.mod === "herdr-chat") || agents().some((a) => a.tab === tab && a.app === "claude-code");
-      if (!body?.active || (body.active === "claude" && !claude)) run("layout.select", { stack: "panel-body", child: "changes" });
+      const session = panes().some((p) => p.tab === tab && p.mod === "herdr-chat") || agents().some((a) => a.tab === tab && ["claude-code", "codex"].includes(a.app));
+      if (!body?.active || (body.active === "claude" && !session)) run("layout.select", { stack: "panel-body", child: "changes" });
       run("layout.show", { id: "panel" });
     }
     closeOverlay(props().overlay);

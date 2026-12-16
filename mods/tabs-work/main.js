@@ -44,6 +44,8 @@ function find(node, id) {
   return null;
 }
 
+// Terminal agents whose sessions herdr-chat's Context panel can read.
+const CONTEXT_APPS = ["claude-code", "codex"];
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgent = (...list) => list.filter(Boolean).reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), null);
 
@@ -96,11 +98,11 @@ export default class Tabs extends View {
   }
 
   // The side panel is remembered per space: switching shows that space's choice
-  // (closed if it never had one), and opening or closing it records it. The Claude panel
-  // instead stays across spaces, shown wherever the tab has a session (see claudeAuto).
+  // (closed if it never had one), and opening or closing it records it. The Context panel
+  // instead stays across spaces, shown wherever the tab has a session (see contextAuto).
   syncPanel(space, panel, body, enabled) {
     if (!space || !panel) return;
-    const now = panel.hidden ? (this.claudeAway ? "claude" : null) : body?.active ?? null;
+    const now = panel.hidden ? (this.contextAway ? "claude" : null) : body?.active ?? null;
     if (space.id !== this.space) {
       const first = this.space === undefined;
       this.space = space.id; this.pending = null;
@@ -154,16 +156,16 @@ export default class Tabs extends View {
     this.borderBusy = false;
   }
 
-  // The Claude panel hides in tabs without a Claude session and comes back in the next one that has one.
-  claudeAuto(panel, body, hasSession) {
+  // The Context panel hides in tabs without an agent session and comes back in the next one that has one.
+  contextAuto(panel, body, hasSession) {
     if (!panel) return;
     const shown = !panel.hidden;
     if (shown && body?.active === "claude" && !hasSession) {
-      this.claudeAway = true;
+      this.contextAway = true;
       run("layout.hide", { id: "panel" });
-    } else if (this.claudeAway && shown && body?.active !== "claude") this.claudeAway = false;
-    else if (this.claudeAway && hasSession && !shown) {
-      this.claudeAway = false;
+    } else if (this.contextAway && shown && body?.active !== "claude") this.contextAway = false;
+    else if (this.contextAway && hasSession && !shown) {
+      this.contextAway = false;
       run("layout.select", { stack: "panel-body", child: "claude" });
       run("layout.show", { id: "panel" });
     }
@@ -188,7 +190,7 @@ export default class Tabs extends View {
       const chats = ps.filter(p => p.tab === c.id && p.mod === "herdr-chat");
       const lead = ps.find(p => p.tab === c.id && p.program?.agent) ?? ps.find(p => p.tab === c.id);
       const chat = chats.length ? chatPanes[chats[0].pane] ?? {} : null;
-      const program = lead?.program ?? (!chat ? null : chat.backend === "agy" ? { icon: "icons/antigravity.svg", tint: false } : ps.find(p => p.program?.key === "claude")?.program ?? { icon: "icons/claude.svg", tint: true });
+      const program = lead?.program ?? (!chat ? null : chat.backend === "agy" ? { icon: "icons/antigravity.svg", tint: false } : chat.backend === "codex" ? { icon: "icons/codex.svg", tint: false } : ps.find(p => p.program?.key === "claude")?.program ?? { icon: "icons/claude.svg", tint: true });
       c = { ...c, status: urgent(c.status, ...chats.map(p => chatPanes[p.pane]?.status)) };
       const name = label(c, lead);
       const over = this.drag?.moving && this.drag.over?.i === i ? this.drag.over : null;
@@ -229,8 +231,8 @@ export default class Tabs extends View {
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
     this.syncPanel(space, panel, body, [...enabled, "claude"]);
     const tabId = focused()?.tab;
-    const hasSession = panes().some(p => p.tab === tabId && p.mod === "herdr-chat") || agents().some(a => a.tab === tabId && a.app === "claude-code");
-    this.claudeAuto(panel, body, hasSession);
+    const hasSession = panes().some(p => p.tab === tabId && p.mod === "herdr-chat") || agents().some(a => a.tab === tabId && CONTEXT_APPS.includes(a.app));
+    this.contextAuto(panel, body, hasSession);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
@@ -274,7 +276,7 @@ export default class Tabs extends View {
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
-      .when(hasSession, el => el.child(panelButton("claude", "Claude", "icons/claude.svg")))
+      .when(hasSession, el => el.child(panelButton("claude", "Context", "mods/herdr-chat/icons/bot.svg")))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-work/win-min.svg").size(16) : "−", () => run("window.minimize")))
