@@ -217,16 +217,18 @@ export class Handoffs {
   // Every handoff asks about every pane several times a render; doing that work each time made renders time out.
   keyOf(p) {
     const now = Date.now();
-    if (!this.keys || now - this.keysAt > 200) { this.keys = new Map(); this.keysAt = now; }
+    if (!this.keys || now - this.keysAt > 200) { this.keys = new Map(); this.keysAt = now; this.keysFrom = null; }
     const at = `${p.pane}|${p.tab}`;
     if (!this.keys.has(at)) this.keys.set(at, this.findKey(p));
     return this.keys.get(at);
   }
 
+  // shared() copies the whole map on each call (herdr-chat:chats is tens of KB), so one copy serves every pane until the cache resets.
   findKey(p) {
-    const recorded = Object.entries(this.tabs()).find(([, e]) => e.tab === p.tab)?.[0];
+    this.keysFrom ??= { tabs: Object.entries(this.tabs()), chats: shared("herdr-chat:chats") ?? {} };
+    const recorded = this.keysFrom.tabs.find(([, e]) => e.tab === p.tab)?.[0];
     if (recorded && p.mod === "herdr-chat") return recorded.slice(recorded.indexOf("/") + 1);
-    return shared("herdr-chat:chats")?.[p.pane]?.key ?? null;
+    return this.keysFrom.chats[p.pane]?.key ?? null;
   }
 
   // The open chat pane showing a handoff, if any: its recorded tab's chat.
