@@ -1,5 +1,39 @@
 {
   "place": "none",
   "title": "Usage",
-  "description": "Claude and Antigravity subscription use above the sidebar footer, a bar for each limit window and when it resets. A handoff held for approval on any machine takes its place as a small card with Approve, Reject and Details."
+  "description": "Claude, Codex and Antigravity subscription use above the sidebar footer, a bar for each limit window and when it resets. A handoff held for approval on any machine takes its place as a small card with Approve, Reject and Details.",
+  "settings": [
+    {
+      "key": "show",
+      "label": "Show",
+      "description": "Which subscriptions get a section.",
+      "type": "multi",
+      "options": [
+        {
+          "value": "claude",
+          "label": "Claude"
+        },
+        {
+          "value": "codex",
+          "label": "Codex"
+        },
+        {
+          "value": "antigravity",
+          "label": "Antigravity"
+        }
+      ],
+      "default": [
+        "claude",
+        "codex",
+        "antigravity"
+      ]
+    },
+    {
+      "key": "hide_unused",
+      "label": "Hide until used",
+      "description": "Leave out a subscription while every window is at 0%.",
+      "type": "bool",
+      "default": true
+    }
+  ]
 }

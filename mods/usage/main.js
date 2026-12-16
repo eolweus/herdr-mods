@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { checking, exec, layout, machines, run, shared, theme } from "herdr";
+import * as fs from "fs/promises";
+import { appHome, checking, exec, layout, machines, readTextFile, run, shared, theme, watchFolder } from "herdr";
 
 // What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
 const localName = () => shared("herdr-chat.machine") ?? "local";
@@ -11,11 +12,23 @@ const CLAUDE = "$HOME/.cache/claude-usage.json";
 const GEMINI = "$HOME/.cache/gemini-usage.json";
 const WINDOWS = [["five_hour", "5h"], ["seven_day", "Week"]];
 const GEMINI_WINDOWS = { "5h": "5h", weekly: "Week" };
+// Codex logs its limits into each session; the newest session that has them wins.
+const CODEX = `find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mtime -35 -exec ls -t {} + 2>/dev/null | head -8 | while read -r f; do l=$(grep -F '"rate_limits":{"' "$f" | tail -1); [ -n "$l" ] && { printf '%s' "$l"; break; }; done`;
+const SHOW = ["claude", "codex", "antigravity"];
 const ENGINE = `-H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}`;
 const PENDING = `curl -sf -m 4 ${ENGINE}/api/pending`;
 const HELD_MS = 5000;
 const CARD = 128, PEEK = 7, PAD = 10, GAP = 8, HEAD = 36, WIDE = 320, MAX_SHOWN = 4;
 const MOTION = { duration: 260, easing: "ease-out" };
+
+function own(node) {
+  if (node?.content?.mod === "usage") return node;
+  for (const c of node?.children ?? []) {
+    const hit = own(c);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -47,18 +60,59 @@ async function readJson(path) {
   }
 }
 
+async function readCodex() {
+  try {
+    const r = await exec("sh", ["-c", CODEX], { timeout: 10000 });
+    const e = JSON.parse(r.stdout);
+    const at = Date.parse(e.timestamp) / 1000;
+    const windows = ["primary", "secondary"].map((k) => e.payload?.rate_limits?.[k]).filter(Boolean)
+      .map((w) => ({ minutes: w.window_minutes, used: w.used_percent, resets: w.resets_at ?? (w.resets_in_seconds != null ? at + w.resets_in_seconds : null) }));
+    return windows.length ? { at, windows } : null;
+  } catch {
+    return null;
+  }
+}
+
+const span = (min) => ({ 300: "5h", 10080: "Week", 43200: "Month" })[min] ?? (min % 1440 ? `${Math.round(min / 60)}h` : `${min / 1440}d`);
+
+// Defaults come from mod.json's "settings"; mod-settings/usage.json overrides them.
+async function readSettings() {
+  const out = {};
+  try {
+    for (const s of JSON.parse(await readTextFile(`${appHome()}/mods/usage/mod.json`)).settings ?? []) out[s.key] = s.default;
+  } catch {}
+  try { Object.assign(out, JSON.parse(await readTextFile(`${appHome()}/mod-settings/usage.json`))); } catch {}
+  out.loaded = true;
+  return out;
+}
+
 export default class Usage extends View {
   init(_props, cx) {
     this.claude = null;
     this.gemini = null;
+    this.codex = null;
+    this.settings = { show: SHOW };
     if (checking()) return;
     const read = (cx) => cx.spawn(async (cx) => {
-      this.claude = (await readJson(CLAUDE)) ?? this.claude;
-      this.gemini = (await readJson(GEMINI)) ?? this.gemini;
+      const [settings, claude, gemini, codex] = await Promise.all([readSettings(), readJson(CLAUDE), readJson(GEMINI), readCodex()]);
+      this.claude = claude ?? this.claude;
+      this.gemini = gemini ?? this.gemini;
+      this.codex = codex ?? this.codex;
+      this.settings = settings;
       cx.notify();
     });
     read(cx);
     cx.timer.every(30000, read);
+    cx.spawn(async (cx) => {
+      const dir = `${appHome()}/mod-settings`;
+      await fs.mkdir(dir, { recursive: true }).catch(() => {});
+      for (;;) {
+        // The 30s read still picks settings up if the watch can't run.
+        try { await watchFolder(dir); } catch { return; }
+        this.settings = await readSettings();
+        cx.notify();
+      }
+    });
     // Handoffs held for approval on any machine take this spot until answered.
     this.held = [];
     this.busy = new Set();
@@ -216,20 +270,35 @@ export default class Usage extends View {
       const w = this.claude?.rate_limits?.[key];
       return w ? [row(label, w.used_percentage, w.resets_at, now)] : [];
     });
-    if (claude.length) out.push({ title: "Claude usage", at: this.claude.at, rows: claude });
+    const show = new Set(Array.isArray(this.settings.show) ? this.settings.show : SHOW);
+    if (claude.length && show.has("claude")) out.push({ title: "Claude usage", at: this.claude.at, rows: claude });
+    const codex = (this.codex?.windows ?? []).map((w) => row(span(w.minutes), w.used, w.resets, now));
+    if (codex.length && show.has("codex")) out.push({ title: "Codex usage", at: this.codex.at, rows: codex });
     // Antigravity groups models under shared limits; a group nobody has used has no reset time.
     const groups = (this.gemini?.groups ?? []).filter((g) => g.windows?.some((w) => w.resets_at || w.used_percentage));
     const gemini = groups.flatMap((g) => g.windows.map((w) => row(
       `${groups.length > 1 ? `${g.name.replace(/ models$/i, "")} · ` : ""}${GEMINI_WINDOWS[w.window] ?? w.window}`, w.used_percentage, w.resets_at, now)));
-    if (gemini.length) out.push({ title: "Antigravity usage", at: this.gemini.at, rows: gemini });
-    return out;
+    if (gemini.length && show.has("antigravity")) out.push({ title: "Antigravity usage", at: this.gemini.at, rows: gemini });
+    return this.settings.hide_unused === false ? out : out.filter((sec) => sec.rows.some((r) => r.pct > 0));
   }
 
-  render() {
+  // The block grows and shrinks with the sections shown; a held handoff card needs its old 170.
+  fit(sections, narrow, cx) {
+    const block = own(layout());
+    if (!block?.id || narrow || !this.settings.loaded) return;
+    const rows = sections.reduce((n, s) => n + s.rows.length, 0);
+    const want = this.held?.length ? 170 : Math.max(40, 26 + sections.length * 64 - 12 + (rows - sections.length) * 31);
+    if (block.size?.px === want || this.sized === want) return;
+    this.sized = want;
+    cx.timer.after(0, () => run("layout.resize", { id: block.id, px: want }));
+  }
+
+  render(cx) {
     const t = theme();
     const narrow = (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
     const now = Date.now() / 1000;
     const sections = this.sections(now);
+    if (!checking()) this.fit(sections, narrow, cx);
     if (this.held?.length && !narrow) return v_flex().size_full().bg(t.chrome).justify_end().px(10).pt(8).pb(10).child(this.heldStack(t, (find(layout(), "sidebar")?.size?.px ?? 260) - 20));
     if (this.held?.length) {
       return v_flex().size_full().bg(t.chrome).items_center().justify_end().pb(8)

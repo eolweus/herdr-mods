@@ -20,6 +20,20 @@ Some mods need other tools:
 - **Spaces and agents** shows handoffs when [herdr-chat](https://github.com/eolweus/herdr-chat) is running; without it the handoff section stays empty.
 - **Machines** and **Scheduler** reach other machines you've added to Herdr over ssh.
 
+## Mod settings
+
+A mod lists its settings in its `mod.json`; the chosen values live in `~/.config/herdr-app/mod-settings/<mod>.json`. The Plugins page edits that file, and so can you or an agent: the mod picks the change up right away.
+
+```json
+"settings": [
+  { "key": "show", "label": "Show", "type": "multi", "options": [{ "value": "claude", "label": "Claude" }], "default": ["claude"] },
+  { "key": "hide_unused", "label": "Hide until used", "type": "bool", "default": true },
+  { "key": "size", "label": "Size", "type": "choice", "options": ["small", "large"], "default": "small" }
+]
+```
+
+`type` is `bool`, `choice` (one of `options`) or `multi` (a list of `options`). A key missing from the values file takes its `default`. A mod reads both files and watches `mod-settings/` for changes (see `readSettings` in `mods/usage/main.js`).
+
 ## Related
 
 - [herdr-chat](https://github.com/eolweus/herdr-chat): Claude Code as a chat pane.
@@ -64,7 +78,7 @@ Some mods need other tools:
 
 ### Plugins
 
-`mods/plugins`. This page: layouts, the parts of the current layout, your mods and terminal Herdr plugins, each with an on and off switch.
+`mods/plugins`. This page: layouts, the parts of the current layout, your mods and terminal Herdr plugins, each with an on and off switch. A mod with settings gets a Settings… link on its card.
 
 <img src="mods/plugins/screenshot.png" width="600" alt="Plugins">
 
@@ -128,8 +142,8 @@ Some mods need other tools:
 
 <img src="mods/toast-work/screenshot.png" width="600" alt="toast-work">
 
-### Claude usage
+### Usage
 
-`mods/usage`. Claude subscription use above the sidebar footer, a bar for each limit window and when it resets.
+`mods/usage`. Claude, Codex and Antigravity subscription use above the sidebar footer, a bar for each limit window and when it resets. Settings: which ones to show, and whether to hide one until it's above 0%. The block grows and shrinks to fit.
 
-<img src="mods/usage/screenshot.png" width="600" alt="Claude usage">
+<img src="mods/usage/screenshot.png" width="600" alt="Usage">
