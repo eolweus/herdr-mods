@@ -15,15 +15,13 @@ const ASKED_MS = 60000;
 // herdr-chat names a tab after its first line, cut to 40 characters.
 const tabTitle = (s) => { const n = (s ?? "").split("\n")[0].trim(); return n.length > 40 ? `${n.slice(0, 39)}…` : n; };
 
-// A standalone handoff is the person's own work, so its chat gets a space of its own.
-export async function openInOwnSpace(h, props) {
-  const doIt = (cmd, args) => exec("/bin/zsh", ["-lc", 'exec herdr-app do "$1" "$2"', "zsh", cmd, JSON.stringify(args)]);
-  const r = await doIt("space.new", { name: h.title || h.name || h.id, folder: h.cwd ?? undefined, machine: h.machine ?? "", focus: true });
-  const made = JSON.parse(r.stdout || "{}");
-  if (!made.space) return notify({ title: "Couldn't make a space for the handoff", body: (r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
-  await doIt("tab.new", { space: made.space, mod: "herdr-chat", props, focus: true });
-  await doIt("tab.close", { id: made.tab, confirmed: true });
-}
+const doIt = async (cmd, args) => {
+  const r = await exec("/bin/zsh", ["-lc", 'exec herdr-app do "$1" "$2"', "zsh", cmd, JSON.stringify(args)]);
+  try { return JSON.parse(r.stdout || "{}"); } catch { return { error: (r.stderr || r.stdout || "").trim() }; }
+};
+const idOf = (h) => `${h.machine ?? ""}/${h.key}`;
+// Which tab shows each handoff, recorded when the tab is opened: "<machine>/<key>" -> { tab, at }.
+const TABS = "handoffs.tabs";
 
 export class Handoffs {
   constructor() {
@@ -93,7 +91,8 @@ export class Handoffs {
       }
     }));
     const list = this.list();
-    for (const pane of this.alert(list)) await exec("/bin/zsh", ["-lc", 'exec herdr-app do pane.close "$1"', "zsh", JSON.stringify({ pane })]).catch(() => null);
+    this.alert(list);
+    await this.reconcileTabs(list).catch(() => null);
     for (const [id, at] of this.asked) if (Date.now() - at > ASKED_MS) this.asked.delete(id);
     const ps = panes();
     const json = JSON.stringify(list.map((h) => {
@@ -141,6 +140,79 @@ export class Handoffs {
     return p ? { pane: p.pane } : null;
   }
 
+  tabs() {
+    return shared(TABS) ?? {};
+  }
+
+  setTab(h, tab) {
+    const map = { ...this.tabs() };
+    if (tab) map[idOf(h)] = { tab, at: Date.now() };
+    else delete map[idOf(h)];
+    setShared(TABS, map);
+  }
+
+  // Where a handoff's tab goes: the space it was sent to, else the sender's space; null gives it a space of its own.
+  spaceFor(h, from, ps = panes()) {
+    const sp = spaces();
+    if (h.space) {
+      const s = sp.find((x) => x.id === h.space || x.id.endsWith(`/${h.space}`));
+      if (s && (s.machine ?? null) === (h.machine ?? null)) return s.id;
+    }
+    if (h.kind === "standalone") return null;
+    const up = this.parent(h, ps);
+    const pane = from ?? up?.pane ?? (up?.handoff ? this.paneOf(up.handoff, ps) : null);
+    const tab = pane && ps.find((p) => p.pane === pane)?.tab;
+    return (tab && sp.find((s) => (s.tabs ?? []).some((x) => x.id === tab))?.id) ?? null;
+  }
+
+  // The one way a handoff's tab is opened, so the tab it lands in is known without waiting for the chat to be focused.
+  async openTab(h, space, focus) {
+    const props = { key: h.key, machine: h.machine, cwd: h.cwd };
+    const name = tabTitle(h.title || h.name || h.id) || undefined;
+    let spare = null;
+    if (!space) {
+      const made = await doIt("space.new", { name: h.title || h.name || h.id, folder: h.cwd ?? undefined, machine: h.machine ?? "", focus });
+      if (!made.space) return notify({ title: "Couldn't make a space for the handoff", body: String(made.error ?? "").slice(0, 300), level: "error" });
+      space = made.space;
+      spare = made.tab;
+    }
+    const made = await doIt("tab.new", { space, mod: "herdr-chat", props, name, focus });
+    if (spare) await doIt("tab.close", { id: spare, confirmed: true });
+    if (!made.tab) return notify({ title: "Couldn't open the handoff's tab", body: String(made.error ?? "").slice(0, 300), level: "error" });
+    this.setTab(h, made.tab);
+  }
+
+  // Checked on every poll, so a close missed during a reload still lands: a closed handoff's tab opened before it closed is closed.
+  async reconcileTabs(list, ps = panes()) {
+    const map = { ...this.tabs() };
+    const sp = spaces();
+    const tabIds = new Set(sp.flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
+    const shownMachines = new Set(sp.map((s) => s.machine ?? null));
+    let changed = false;
+    for (const [id, e] of Object.entries(map)) {
+      const machine = e.tab.includes("/") ? e.tab.split("/")[0] : null;
+      // A machine that's offline hides its spaces for a while; its tabs aren't gone.
+      if (!tabIds.has(e.tab) && shownMachines.has(machine)) { delete map[id]; changed = true; }
+    }
+    for (const h of list) {
+      const e = map[idOf(h)];
+      if (this.state(h) === "closed") {
+        if (e && h.closed && e.at < Date.parse(h.closed)) {
+          await doIt("tab.close", { id: e.tab, confirmed: true });
+          delete map[idOf(h)];
+          changed = true;
+        }
+        continue;
+      }
+      if (e) continue;
+      // Tabs opened before this map existed, or from history, are adopted once their chat is found.
+      const pane = this.guessPane(h, ps);
+      const tab = pane && ps.find((p) => p.pane === pane)?.tab;
+      if (tab) { map[idOf(h)] = { tab, at: Date.now() }; changed = true; }
+    }
+    if (changed) setShared(TABS, map);
+  }
+
   // A chat not focused since launch doesn't know its pane id, so publishes no key; its tab still has the handoff's title.
   // Every handoff asks about every pane several times a render; doing that work each time made renders time out.
   keyOf(p) {
@@ -159,27 +231,27 @@ export class Handoffs {
     return (name && this.list().find((h) => h.title && tabTitle(h.title) === name)?.key) ?? null;
   }
 
-  // The open chat pane showing a handoff, if any.
+  // The open chat pane showing a handoff, if any: its recorded tab's chat.
   paneOf(h, ps = panes()) {
+    const e = this.tabs()[idOf(h)];
+    if (e) return ps.find((x) => x.mod === "herdr-chat" && x.tab === e.tab)?.pane ?? null;
+    return this.guessPane(h, ps);
+  }
+
+  guessPane(h, ps = panes()) {
     return ps.find((x) => x.mod === "herdr-chat" && this.keyOf(x) === h.key)?.pane ?? null;
   }
 
   alert(list) {
-    const next = {}, was = this.was ?? {}, ended = [];
-    this.was = {};
+    const next = {};
     for (const h of list) {
       const id = `${h.machine ?? ""}/${h.key}`;
       next[id] = h.status;
-      // A handoff closed anywhere takes its tab with it; a chat opened in the background can't close its own pane.
-      this.was[id] = this.state(h);
-      const pane = this.primed && was[id] && was[id] !== "closed" && this.was[id] === "closed" ? this.paneOf(h) : null;
-      if (pane) ended.push(pane);
       if (h.status === "blocked" && this.primed && this.status[id] !== "blocked") {
         notify({ title: `Handoff on ${this.label(h.machine)} needs you`, body: h.name ?? h.title ?? h.id, level: "warning" });
       }
     }
     this.status = next;
     this.primed = true;
-    return ended;
   }
 }

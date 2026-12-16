@@ -3,7 +3,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { agents, spaces, machines, panes, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, nextCommand, notify } from "herdr";
-import { Handoffs, HANDOFF, kindColor, openInOwnSpace } from "./handoffs.js";
+import { Handoffs, HANDOFF, kindColor } from "./handoffs.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -181,7 +181,7 @@ export default class Spaces extends View {
         const c = await nextCommand();
         if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1);
         if (c === "companion") this.companion();
-        if (c === "handoff") { const h = shared("handoffs.open"); setShared("handoffs.open", null); if (h) this.openHandoff(h, null); }
+        if (c === "handoff") { const h = shared("handoffs.open"); setShared("handoffs.open", null); if (h) this.openHandoff(h, null, cx); }
         cx.notify();
       }
     });
@@ -305,7 +305,7 @@ export default class Spaces extends View {
     cx.spawn(async cx => {
       try {
         const list = await this.handoffs.poll();
-        this.openInNamedSpaces(list);
+        await this.openInNamedSpaces(list);
         const json = JSON.stringify(list);
         if (json !== this.hjson) { this.hjson = json; this.hlist = list; cx.notify(); }
       } catch {}
@@ -349,7 +349,7 @@ export default class Spaces extends View {
   }
 
   // A handoff sent with --space opens its chat as a tab there, once, if that space is on the same machine.
-  openInNamedSpaces(list) {
+  async openInNamedSpaces(list) {
     let done;
     try { done = new Set(JSON.parse(localStorage.getItem("handoffs.placed") ?? "[]")); } catch { done = new Set(); }
     const before = done.size;
@@ -360,19 +360,16 @@ export default class Spaces extends View {
       // A space on another machine is listed as "<machine>/sp…"; the handoff carries the sp… part.
       const space = spaces().find((s) => s.id === h.space || s.id.endsWith(`/${h.space}`));
       if (!space || (space.machine ?? null) !== (h.machine ?? null) || this.handoffs.paneOf(h)) continue;
-      run("tab.new", { mod: "herdr-chat", props: { key: h.key, machine: h.machine, cwd: h.cwd }, space: space.id, name: h.title || undefined, focus: false });
+      await this.handoffs.openTab(h, space.id, false);
     }
     if (done.size !== before) localStorage.setItem("handoffs.placed", JSON.stringify([...done].slice(-500)));
   }
 
-    openHandoff(h, from) {
+  openHandoff(h, from, cx) {
     showWork();
     const open = this.handoffs.paneOf(h);
     if (open) return run("pane.focus", { pane: open });
-    if (h.kind === "standalone") return void openInOwnSpace(h, { key: h.key, machine: h.machine, cwd: h.cwd });
-    const tab = from && panes().find((p) => p.pane === from)?.tab;
-    const space = tab && spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id;
-    run("tab.new", { mod: "herdr-chat", props: { key: h.key, machine: h.machine, cwd: h.cwd }, ...(space ? { space } : {}) });
+    cx.spawn(async () => { await this.handoffs.openTab(h, this.handoffs.spaceFor(h, from), true); });
   }
 
   handoffRow(h, depth, t, from) {
@@ -423,7 +420,7 @@ export default class Spaces extends View {
         if (next !== this.overHandoff) { this.overHandoff = next; cx.notify(); }
       })
       .tooltip(`${kind} ${h.id} · running on ${machine}${h.result ? ` · ${h.result}` : ""}${h.name && h.name !== title ? `\n${h.name}` : ""}${reported}`)
-      .on_click(() => this.openHandoff(h, from))
+      .on_click((_e, cx) => this.openHandoff(h, from, cx))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); refMenu({ chat: { machine: h.machine ?? null, key: h.key, title, folder: h.cwd ?? null } }); })
       .child(div().absolute().left(0).top(5).bottom(5).w(2).rounded(1).bg(kc))
       .child(line)
