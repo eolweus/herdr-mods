@@ -13,7 +13,7 @@ const READER = "herdr-ref";
 export function docRef(path, machine, line) {
   const m = machine ?? localName(), name = path.split("/").pop().replace(/["\\]/g, "\\$&");
   const where = path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
-  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}). Read it with: ${READER} doc ${m}:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
+  return `Herdr doc "${name}" (${m} · ${where}${line ? `, line ${line}` : ""}), read with ${READER} ${m}/doc:${path.replace(/[% ]/g, encodeURIComponent)}${line ? `:${line}` : ""}`;
 }
 
 const quote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;

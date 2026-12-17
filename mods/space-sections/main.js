@@ -60,11 +60,11 @@ function paneRef(x, space) {
     const c = shared("herdr-chat:chats")?.[x.pane];
     if (!c?.key) return null;
     const title = c.title ?? shared("herdr-chat:panes")?.[x.pane]?.title ?? "untitled";
-    return { what: `chat "${title}" (${m} · ${c.folder ?? "?"})`, cmd: `${READER} chat ${m}:${c.key}` };
+    return { what: `chat "${title}" (${m} · ${c.folder ?? "?"})`, cmd: `${READER} ${m}/chat:${c.key}` };
   }
   if (!x.terminal) return null;
   const name = x.name || x.title || x.program?.name || "terminal";
-  return { what: `terminal "${name}" (${m} · ${tilde(x.cwd)})`, cmd: `${READER} term ${m}/${x.terminal.split("/").pop()}` };
+  return { what: `terminal "${name}" (${m} · ${tilde(x.cwd)})`, cmd: `${READER} ${m}/term:${x.terminal.split("/").pop()}` };
 }
 
 function copyRef(cx, p) {
@@ -72,8 +72,8 @@ function copyRef(cx, p) {
     const c = p.target.chat;
     const x = !c && panes().find((y) => y.pane === p.target.pane);
     const m = c?.machine ?? localName();
-    const r = c ? { what: `chat "${c.title ?? "untitled"}" (${m} · ${tilde(c.folder) || "?"})`, cmd: `${READER} chat ${m}:${c.key}` } : x && paneRef(x, spaceOf(x.pane));
-    if (r) cx.write_to_clipboard(`Herdr ${r.what}. Read it with: ${r.cmd}`);
+    const r = c ? { what: `chat "${c.title ?? "untitled"}" (${m} · ${tilde(c.folder) || "?"})`, cmd: `${READER} ${m}/chat:${c.key}` } : x && paneRef(x, spaceOf(x.pane));
+    if (r) cx.write_to_clipboard(`Herdr ${r.what}, read with ${r.cmd}`);
     return;
   }
   const space = spaces().find((s) => s.id === p.target.id);
@@ -81,8 +81,8 @@ function copyRef(cx, p) {
   const tabs = new Map((space.tabs ?? []).map((t) => [t.id, t.name]));
   const refs = panes().filter((x) => tabs.has(x.tab)).map((x) => ({ r: paneRef(x, space), tab: tabs.get(x.tab) })).filter((e) => e.r);
   cx.write_to_clipboard([
-    `Herdr space "${space.name}" (${space.machine ?? localName()} · ${tilde(place(space)) || "?"} · ${space.id}). Read what's in it with:`,
-    ...refs.map(({ r, tab }) => `- ${r.what}, tab "${tab}": ${r.cmd}`),
+    `Herdr space "${space.name}" (${space.machine ?? localName()} · ${tilde(place(space)) || "?"}), ${space.machine ?? localName()}/space:${space.id}; what's in it:`,
+    ...refs.map(({ r, tab }) => `- ${r.what}, tab "${tab}", read with ${r.cmd}`),
   ].join("\n"));
 }
 

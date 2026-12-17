@@ -158,9 +158,10 @@ export function badge(h, t, on) {
 }
 
 // A pasted doc reference (tab.js docRef) reads as a link by the file's name; offsets shift, so only where nothing is highlighted.
-const DOC_REF = /Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)\. Read it with: \S*herdr-ref doc (\S+)/g;
-const linkDocRefs = (md) => md.replace(DOC_REF, (_m, name, where, target) =>
-  `[${name.replace(/\\(.)/g, "$1").replace(/[[\]]/g, "\\$&")}](herdr-doc:${encodeURIComponent(target)} "${where.replace(/"/g, "'")}")`);
+const DOC_REF = /Herdr doc "((?:[^"\\]|\\.)*)" \(([^)]*)\)(?:\. Read it with: \S*herdr-ref doc (\S+)|, read with \S*herdr-ref ([\w.-]+)\/doc:(\S+))/g;
+const linkDocRefs = (md) => md.replace(DOC_REF, (_m, name, where, old, machine, path) => docLink(name, where, old ?? `${machine}:${path}`));
+const docLink = (name, where, target) =>
+  `[${name.replace(/\\(.)/g, "$1").replace(/[[\]]/g, "\\$&")}](herdr-doc:${encodeURIComponent(target)} "${where.replace(/"/g, "'")}")`;
 
 // Obsidian's [[note]], [[note#heading]] and [[note|label]], found by name when clicked (preview.js wikiTarget).
 const WIKI = /(?<!!)\[\[([^\[\]|#\n]+)(#[^\[\]|\n]*)?(?:\|([^\[\]\n]+))?\]\]/g;
