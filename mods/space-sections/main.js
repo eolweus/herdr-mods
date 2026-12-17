@@ -55,14 +55,15 @@ const spaceOf = (pane) => {
 
 // What another chat runs to read a chat or terminal; null for other mod panes.
 function paneRef(x, space) {
-  const m = space?.machine ?? localName();
   if (x.mod === "herdr-chat") {
     const c = shared("herdr-chat:chats")?.[x.pane];
     if (!c?.key) return null;
+    const m = c.machine ?? localName();
     const title = c.title ?? shared("herdr-chat:panes")?.[x.pane]?.title ?? "untitled";
     return { what: `chat "${title}" (${m} · ${c.folder ?? "?"})`, cmd: `${READER} ${m}/chat:${c.key}` };
   }
   if (!x.terminal) return null;
+  const m = x.terminal.includes("/") ? x.terminal.split("/")[0] : space?.machine ?? localName();
   const name = x.name || x.title || x.program?.name || "terminal";
   return { what: `terminal "${name}" (${m} · ${tilde(x.cwd)})`, cmd: `${READER} ${m}/term:${x.terminal.split("/").pop()}` };
 }
@@ -81,7 +82,7 @@ function copyRef(cx, p) {
   const tabs = new Map((space.tabs ?? []).map((t) => [t.id, t.name]));
   const refs = panes().filter((x) => tabs.has(x.tab)).map((x) => ({ r: paneRef(x, space), tab: tabs.get(x.tab) })).filter((e) => e.r);
   cx.write_to_clipboard([
-    `Herdr space "${space.name}" (${space.machine ?? localName()} · ${tilde(place(space)) || "?"}), ${space.machine ?? localName()}/space:${space.id}; what's in it:`,
+    `Herdr space "${space.name}" (${space.machine ?? localName()} · ${tilde(place(space)) || "?"}), ${space.machine ?? localName()}/space:${space.id.split("/").pop()}; what's in it:`,
     ...refs.map(({ r, tab }) => `- ${r.what}, tab "${tab}", read with ${r.cmd}`),
   ].join("\n"));
 }
