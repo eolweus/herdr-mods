@@ -23,11 +23,13 @@ function unfold() {
   run("layout.resize", { id: "sidebar", px: shared("sidebar.width") ?? 268 });
 }
 
-// Where a space is now: its first terminal's live folder, else where it was made.
-// `ps`: panes(), read once by the caller (each read copies every pane).
-function place(s, ps) {
+// Where a space is now: its first pane's live folder (a chat's own, since it can change folder), else where it was made.
+// `ps`, `chats`: panes() and the herdr-chat chats, read once by the caller (each read copies them).
+function place(s, ps, chats) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+  const cwd = (p) => (p.mod === "herdr-chat" && chats?.[p.pane]?.cwd) || p.cwd;
+  for (const p of ps) if (tabs.has(p.tab) && cwd(p)) return cwd(p);
+  return s.folder;
 }
 const rowHeight = ({ tree }) => (tree ? 32 : 36);
 // Same as the agents mod: drops a status glyph or spinner before a title.
@@ -46,7 +48,7 @@ const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
-const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
+const where = (s, ps, chats) => JSON.stringify([s.machine ?? null, place(s, ps, chats)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
@@ -236,7 +238,7 @@ export default class Spaces extends View {
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const ps = panes(), chats = shared("herdr-chat:chats");
-    const due = this.due(now, sp, ps);
+    const due = this.due(now, sp, ps, chats);
     if (due.size) this.refreshGit(due, cx);
     const where = JSON.stringify(sp.map((s) => this.spaceMachines(s, ps, chats)));
     const moved = where !== this.where;
@@ -247,10 +249,10 @@ export default class Spaces extends View {
   // Places whose git could have changed: new ones (a new space, a cd), where a
   // command or an agent's turn just ended (a checkout, a commit, edits), those on
   // a machine that is back, and repos in view whose fallback is due.
-  due(now, sp, ps) {
+  due(now, sp, ps, chats) {
     // Moved there: what it knew of that place may be old.
     const at = {};
-    for (const s of sp) at[s.id] = where(s, ps);
+    for (const s of sp) at[s.id] = where(s, ps, chats);
     const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]));
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
       delete this.git[k];
@@ -636,10 +638,10 @@ export default class Spaces extends View {
 
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
-    const sp = spaces(), ps = panes();
-    const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+    const sp = spaces(), ps = panes(), chats = shared("herdr-chat:chats");
+    const ready = (w) => this.shown.has(w.id) || where(w, ps, chats) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps, chats)] ?? null }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
