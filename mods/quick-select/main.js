@@ -341,6 +341,20 @@ fi
 exec "$bin" --request "$req"
 `;
 
+// Asking the running Chrome is instant; `open -na` boots a second Chrome (~2.5 s) just to hand the URL over.
+const INCOGNITO = `on run argv
+tell application "Google Chrome"
+set w to make new window with properties {mode:"incognito"}
+set URL of active tab of w to item 1 of argv
+activate
+end tell
+end run`;
+
+async function incognito(url) {
+  const r = await exec("osascript", ["-e", INCOGNITO, url], { timeout: 5000 }).catch(() => null);
+  if (r?.code !== 0) exec("open", ["-na", "Google Chrome", "--args", "--incognito", url]);
+}
+
 export default class QuickSelect extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
@@ -408,7 +422,7 @@ export default class QuickSelect extends View {
     cx.write_to_clipboard(hint.text);
     this.dismiss();
     if (mode === "paste") cx.timer.after(60, () => run("terminal.paste"));
-    if (mode === "incognito" && /^https?:\/\//.test(hint.text)) exec("open", ["-na", "Google Chrome", "--args", "--incognito", hint.text]);
+    if (mode === "incognito" && /^https?:\/\//.test(hint.text)) incognito(hint.text);
   }
 
   key(e, cx) {
