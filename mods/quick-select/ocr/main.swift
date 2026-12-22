@@ -9,6 +9,7 @@ struct Match: Codable {
     let y: Double
     let w: Double
     let h: Double
+    let cut: Bool
 }
 
 struct Line: Codable {
@@ -102,7 +103,9 @@ func recognize(_ req: Request) throws -> Data {
                       let rect = try? cand.boundingBox(for: range)?.boundingBox else { continue }
                 taken.append(r)
                 let (x, y, w, h) = box(rect)
-                matches.append(Match(text: text, kind: kind, x: x, y: y, w: w, h: h))
+                let rest = ns.substring(from: r.location + r.length)
+                let cut = rest.hasPrefix("..") || rest.hasPrefix("\u{2026}")
+                matches.append(Match(text: text, kind: kind, x: x, y: y, w: w, h: h, cut: cut))
             }
         }
     }

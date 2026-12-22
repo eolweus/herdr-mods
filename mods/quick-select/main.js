@@ -25,14 +25,12 @@ function trim(kind, text) {
 
 function tokens(line) {
   const out = [];
-  const taken = [];
   for (const [kind, src] of PATTERNS) {
     for (const m of line.matchAll(new RegExp(src, "g"))) {
       const text = trim(kind, m[0]);
       const a = m.index, b = a + text.length;
-      if (text.length < 2 || taken.some(([x, y]) => a < y && x < b)) continue;
-      taken.push([a, b]);
-      out.push(text);
+      if (text.length < 2 || out.some((t) => a < t.b && t.a < b)) continue;
+      out.push({ text, a, b });
     }
   }
   return out;
@@ -48,40 +46,115 @@ function distance(a, b) {
   return prev[b.length];
 }
 
-function visibleTerminalText() {
+const slack = (s) => Math.max(1, Math.floor(s.length * 0.2));
+
+// Fewest differing characters between needle and any same-length window of hay (OCR in monospace substitutes, rarely shifts).
+function within(hay, needle) {
+  if (hay.includes(needle)) return 0;
+  let best = Infinity;
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    let d = 0;
+    for (let j = 0; j < needle.length && d < best; j++) if (hay[i + j] !== needle[j]) d++;
+    best = Math.min(best, d);
+  }
+  return best;
+}
+
+// Tokens on visible terminal rows, joined across soft wraps; a wrapped one is only ever seen by OCR in pieces.
+function terminalTokens() {
   const tab = focused()?.tab;
-  const lines = [];
+  const out = new Map();
   for (const p of panes()) {
     if (!p.terminal || p.tab !== tab) continue;
     const head = terminalRows(p.terminal, 0, 0);
     if (!head) continue;
     const from = p.scroll ? p.scroll.offset : Math.max(0, head.total - 128);
     const count = Math.min(128, p.scroll ? p.scroll.len : head.total - from);
-    const rows = terminalRows(p.terminal, from, count)?.rows ?? [];
-    let line = "";
-    for (const r of rows) {
+    let line = "", breaks = [];
+    const flush = () => {
+      for (const t of tokens(line)) {
+        const wrapped = breaks.some((k) => t.a < k && k < t.b);
+        if (!out.has(t.text) || wrapped) out.set(t.text, wrapped);
+      }
+      line = ""; breaks = [];
+    };
+    for (const r of terminalRows(p.terminal, from, count)?.rows ?? []) {
       line += r.cells.map((c) => c.text || " ").join("");
-      if (!r.wrapped) { lines.push(line); line = ""; }
+      if (r.wrapped) breaks.push(line.length); else flush();
     }
-    if (line) lines.push(line);
+    flush();
   }
-  return lines;
+  return [...out].map(([text, wrapped]) => ({ text, wrapped }));
 }
 
-// OCR misreads monospace text now and then (l/1, O/0); a close token in a visible terminal is the real text.
-function correct(matches) {
-  const exact = [...new Set(visibleTerminalText().flatMap(tokens))];
-  for (const m of matches) {
-    if (exact.includes(m.text)) continue;
-    const limit = Math.max(1, Math.floor(m.text.length * 0.2));
-    let best = null, bestD = limit + 1;
-    for (const t of exact) {
-      if (Math.abs(t.length - m.text.length) > limit) continue;
-      const d = distance(m.text, t);
-      if (d < bestD) { best = t; bestD = d; }
-    }
-    if (best) m.text = best;
+// Folders and branches Herdr knows, for fixing small sidebar text OCR misreads or a header cut off with an ellipsis.
+function known() {
+  const out = [];
+  const add = (v) => {
+    if (typeof v !== "string" || !v) return;
+    out.push(v);
+    const short = v.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~");
+    if (short !== v) out.push(short);
+  };
+  const chats = shared("herdr-chat:chats") ?? {};
+  const mine = chats[focused()?.pane ?? ""];
+  for (const c of [mine, ...Object.values(chats)]) if (c) { add(c.cwd); add(c.folder); add(c.branch); }
+  for (const p of panes()) { add(p.cwd); add(p.branch); }
+  for (const sp of spaces()) { add(sp.folder); add(sp.branch); }
+  return [...new Set(out)];
+}
+
+function complete(m, names) {
+  const want = m.text.length;
+  for (const n of names) {
+    if (n.length <= want) continue;
+    let d = 0;
+    for (let i = 0; i < want && d <= slack(m.text); i++) if (n[i] !== m.text[i]) d++;
+    if (d <= slack(m.text)) return n;
   }
+  return null;
+}
+
+// OCR misreads monospace now and then (l/1, O/0) and sees a wrapped URL as separate lines; terminal text is the truth.
+function correct(matches) {
+  const toks = terminalTokens();
+  const exact = new Set(toks.map((t) => t.text));
+  let names = null;
+  for (const m of matches) {
+    if (exact.has(m.text)) continue;
+    let best = null, bestD = slack(m.text) + 1;
+    for (const t of toks) {
+      const longer = t.text.length - m.text.length;
+      if (Math.abs(longer) <= slack(m.text)) {
+        const d = distance(m.text, t.text);
+        if (d < bestD) { best = t; bestD = d; }
+      } else if (t.wrapped && longer > 0) {
+        const d = within(t.text, m.text);
+        if (d < bestD) { best = t; bestD = d; }
+      }
+    }
+    if (best) { m.text = best.text; m.wrapped = best.wrapped; continue; }
+    names ??= known();
+    const near = names.filter((n) => Math.abs(n.length - m.text.length) <= slack(m.text)).map((n) => [n, distance(m.text, n)]).sort((a, b) => a[1] - b[1])[0];
+    if (near && near[1] <= slack(m.text)) m.text = near[0];
+    else if (m.cut) m.text = complete(m, names) ?? m.text;
+  }
+  return toks.filter((t) => t.wrapped).map((t) => t.text);
+}
+
+// Rows of a wrapped token that matched nothing on their own (the tail of a URL) still get its box.
+function fragments(hints, lines, wrapped) {
+  const out = [];
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  for (const l of lines) {
+    const s = l.text.trim();
+    if (s.length < 6) continue;
+    const owner = wrapped.find((w) => hints.some((h) => h.text === w) && within(w, s) <= slack(s));
+    if (!owner || hints.some((h) => overlaps(h, l))) continue;
+    const label = hints.find((h) => h.text === owner).label;
+    out.push({ text: owner, x: l.x, y: l.y, w: l.w, h: l.h, label, fragment: true });
+  }
+  return out;
 }
 
 // The opposite hue of the shown space's machine color, so hints never blend into that machine's chrome.
@@ -157,19 +230,28 @@ export default class QuickSelect extends View {
     const dir = `${home()}/.cache/herdr-quick-select`;
     const shot = `${dir}/shot.png`;
     cx.timer.after(1500, () => { if (this.state === "shooting") { this.slow = true; cx.notify(); } });
-    const req = JSON.stringify({ image: shot, patterns: PATTERNS });
+    const req = JSON.stringify({ image: shot, patterns: PATTERNS, lines: true });
     const r = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "sh", "-c", OCR, "_", dir, `${appHome()}/mods/quick-select/ocr/main.swift`, req, shot], { timeout: 180000 });
     if (r.code !== 0) throw new Error(`ocr: ${r.stderr.trim().split("\n").pop()}`);
     const out = JSON.parse(r.stdout);
     if (out.error) throw new Error(`ocr: ${out.error}`);
     const scale = this.size ? out.width / this.size.width : 2;
-    const matches = out.matches.map((m) => ({ text: m.text, kind: m.kind, x: m.x / scale, y: m.y / scale, w: m.w / scale, h: m.h / scale }));
-    correct(matches);
+    const px = (b) => ({ x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale });
+    const matches = out.matches.map((m) => ({ text: m.text, kind: m.kind, cut: m.cut, ...px(m) }));
+    const wrapped = correct(matches);
     matches.sort((a, b) => b.y - a.y || a.x - b.x);
     const byText = new Map();
     for (const m of matches) if (!byText.has(m.text)) byText.set(m.text, byText.size);
     const names = labels(byText.size);
-    this.hints = matches.map((m) => ({ ...m, label: names[byText.get(m.text)] }));
+    const hints = matches.map((m) => ({ ...m, label: names[byText.get(m.text)] }));
+    // A wrapped token's label goes on its first row only.
+    const seen = new Set();
+    for (const h of [...hints].sort((a, b) => a.y - b.y)) {
+      if (!h.wrapped) continue;
+      if (seen.has(h.text)) h.fragment = true;
+      seen.add(h.text);
+    }
+    this.hints = [...hints, ...fragments(hints, (out.lines ?? []).map((l) => ({ text: l.text, ...px(l) })), wrapped)];
   }
 
   dismiss() {
@@ -228,6 +310,7 @@ export default class QuickSelect extends View {
       if (!h.label.startsWith(this.typed)) continue;
       root.child(div().absolute().left(h.x - 2).top(h.y - 1).w(h.w + 4).h(h.h + 2).rounded(3)
         .bg(`${hl.color}33`).border_1().border_color(`${hl.color}cc`));
+      if (h.fragment) continue;
       const size = Math.max(11, Math.min(16, h.h * 0.85));
       const chip = div().absolute().top(h.y - 2).h(h.h + 4).px(4).rounded(4).flex().items_center()
         .bg(hl.color).text_color(hl.ink).text_size(size).font_weight(800).font_family(mono)
