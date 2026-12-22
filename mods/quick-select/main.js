@@ -115,31 +115,96 @@ function complete(m, names) {
   return null;
 }
 
-// OCR misreads monospace now and then (l/1, O/0) and sees a wrapped URL as separate lines; terminal text is the truth.
-function correct(matches) {
+// Recent messages of the chats shown in this tab, read from their transcripts: a chat's text isn't readable from another mod.
+async function chatTokens() {
+  const tab = focused()?.tab;
+  const chats = shared("herdr-chat:chats") ?? {};
+  const shown = panes().filter((p) => p.mod === "herdr-chat" && p.tab === tab).map((p) => chats[p.pane]).filter((c) => c?.session && (c.backend ?? "claude") === "claude");
+  const reads = shown.map((c) => exec("sh", ["-c", 'f=$(ls "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | head -1) && [ -n "$f" ] && tail -c 200000 "$f"', "_", c.session], { on: c.machine ?? null, timeout: 3000 }).catch(() => null));
+  const out = new Set();
+  const add = (text) => { for (const t of tokens(text)) if (t.text.length >= 8) out.add(t.text); };
+  for (const r of await Promise.all(reads)) {
+    for (const line of (r?.stdout ?? "").split("\n")) {
+      // Tool calls and their output show collapsed in a chat; only message text is on screen.
+      if (!line.includes('"type":"text"') && !line.includes('"role":"user","content":"')) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      const content = entry?.message?.content;
+      if (typeof content === "string") add(content);
+      else if (Array.isArray(content)) for (const b of content) if (b?.type === "text" && typeof b.text === "string") add(b.text);
+    }
+  }
+  return [...out];
+}
+
+// Where needle sits in hay (the window with fewest differing characters), or -1 past the slack.
+function locate(hay, needle) {
+  const at = hay.indexOf(needle);
+  if (at >= 0) return at;
+  let best = -1, bestD = slack(needle) + 1;
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    let d = 0;
+    for (let j = 0; j < needle.length && d < bestD; j++) if (hay[i + j] !== needle[j]) d++;
+    if (d < bestD) { best = i; bestD = d; }
+  }
+  return best;
+}
+
+// A chat token only stretches an OCR piece when the screen shows it wrapping: the piece's line runs into the token's
+// next characters on the line below, or picks up from the line above.
+function continues(m, token, lines) {
+  const cx = m.x + m.w / 2, cy = m.y + m.h / 2;
+  const line = lines.find((l) => cx >= l.x && cx <= l.x + l.w && cy >= l.y && cy <= l.y + l.h);
+  const at = line?.text.indexOf(m.text) ?? -1;
+  if (at < 0) return false;
+  const near = (l, dir) => Math.abs(l.y - (line.y + dir * line.h * 1.6)) < line.h * 1.1;
+  const tail = line.text.slice(at).trimEnd();
+  const t = locate(token, tail);
+  if (t >= 0) {
+    const after = token.slice(t + tail.length, t + tail.length + 16);
+    if (after && lines.some((l) => near(l, 1) && within(l.text.trim().slice(0, after.length + 2), after) <= slack(after))) return true;
+  }
+  const head = line.text.slice(0, at + m.text.length).trimStart();
+  const h = locate(token, head);
+  if (h > 0) {
+    const before = token.slice(Math.max(0, h - 16), h);
+    if (lines.some((l) => near(l, -1) && within(l.text.trim().slice(-(before.length + 2)), before) <= slack(before))) return true;
+  }
+  return false;
+}
+
+// OCR misreads monospace now and then (l/1, O/0) and sees a wrapped URL as separate lines; terminal and chat text are the truth.
+function correct(matches, lines, chat) {
   const toks = terminalTokens();
-  const exact = new Set(toks.map((t) => t.text));
+  const exact = new Set([...toks.map((t) => t.text), ...chat]);
+  const used = new Set();
   let names = null;
   for (const m of matches) {
     if (exact.has(m.text)) continue;
     let best = null, bestD = slack(m.text) + 1;
-    for (const t of toks) {
+    for (const t of [...toks, ...chat.map((text) => ({ text, chat: true }))]) {
       const longer = t.text.length - m.text.length;
       if (Math.abs(longer) <= slack(m.text)) {
         const d = distance(m.text, t.text);
         if (d < bestD) { best = t; bestD = d; }
-      } else if (t.wrapped && longer > 0) {
+      } else if (longer > 0 && (t.wrapped || t.chat)) {
+        if (locate(t.text, m.text) < 0 || (t.chat && !continues(m, t.text, lines))) continue;
         const d = within(t.text, m.text);
-        if (d < bestD) { best = t; bestD = d; }
+        if (d < bestD) { best = { ...t, wrapped: true }; bestD = d; }
       }
     }
-    if (best) { m.text = best.text; m.wrapped = best.wrapped; continue; }
+    if (best) {
+      m.text = best.text;
+      m.wrapped = best.wrapped;
+      if (best.wrapped) used.add(best.text);
+      continue;
+    }
     names ??= known();
     const near = names.filter((n) => Math.abs(n.length - m.text.length) <= slack(m.text)).map((n) => [n, distance(m.text, n)]).sort((a, b) => a[1] - b[1])[0];
     if (near && near[1] <= slack(m.text)) m.text = near[0];
     else if (m.cut) m.text = complete(m, names) ?? m.text;
   }
-  return toks.filter((t) => t.wrapped).map((t) => t.text);
+  return [...used];
 }
 
 // Rows of a wrapped token that matched nothing on their own (the tail of a URL) still get its box.
@@ -148,11 +213,13 @@ function fragments(hints, lines, wrapped) {
   const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   for (const l of lines) {
     const s = l.text.trim();
-    if (s.length < 6) continue;
-    const owner = wrapped.find((w) => hints.some((h) => h.text === w) && within(w, s) <= slack(s));
+    // The last row of a wrapped URL in a chat can go on with words; the URL is its first one.
+    const seg = s.split(/\s+/)[0];
+    if (seg.length < 6) continue;
+    const owner = wrapped.find((w) => hints.some((h) => h.text === w) && within(w, seg) <= slack(seg));
     if (!owner || hints.some((h) => overlaps(h, l))) continue;
     const label = hints.find((h) => h.text === owner).label;
-    out.push({ text: owner, x: l.x, y: l.y, w: l.w, h: l.h, label, fragment: true });
+    out.push({ text: owner, x: l.x, y: l.y, w: l.w * (seg.length / s.length), h: l.h, label, fragment: true });
   }
   return out;
 }
@@ -230,6 +297,7 @@ export default class QuickSelect extends View {
     const dir = `${home()}/.cache/herdr-quick-select`;
     const shot = `${dir}/shot.png`;
     cx.timer.after(1500, () => { if (this.state === "shooting") { this.slow = true; cx.notify(); } });
+    const chat = chatTokens().catch(() => []);
     const req = JSON.stringify({ image: shot, patterns: PATTERNS, lines: true });
     const r = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "sh", "-c", OCR, "_", dir, `${appHome()}/mods/quick-select/ocr/main.swift`, req, shot], { timeout: 180000 });
     if (r.code !== 0) throw new Error(`ocr: ${r.stderr.trim().split("\n").pop()}`);
@@ -238,7 +306,8 @@ export default class QuickSelect extends View {
     const scale = this.size ? out.width / this.size.width : 2;
     const px = (b) => ({ x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale });
     const matches = out.matches.map((m) => ({ text: m.text, kind: m.kind, cut: m.cut, ...px(m) }));
-    const wrapped = correct(matches);
+    const lines = (out.lines ?? []).map((l) => ({ text: l.text, ...px(l) }));
+    const wrapped = correct(matches, lines, await chat);
     matches.sort((a, b) => b.y - a.y || a.x - b.x);
     const byText = new Map();
     for (const m of matches) if (!byText.has(m.text)) byText.set(m.text, byText.size);
@@ -251,7 +320,7 @@ export default class QuickSelect extends View {
       if (seen.has(h.text)) h.fragment = true;
       seen.add(h.text);
     }
-    this.hints = [...hints, ...fragments(hints, (out.lines ?? []).map((l) => ({ text: l.text, ...px(l) })), wrapped)];
+    this.hints = [...hints, ...fragments(hints, lines, wrapped)];
   }
 
   dismiss() {
