@@ -26,6 +26,14 @@ struct Output: Codable {
     let lines: [Line]?
 }
 
+struct Request: Codable {
+    let image: String
+    let patterns: [[String]]
+    let lines: Bool?
+}
+
+struct Failure: Error { let message: String }
+
 let trailing = CharacterSet(charactersIn: ".,;:!?)]}>'\"`")
 
 func trimmed(_ s: String, _ range: NSRange, kind: String) -> NSRange {
@@ -44,66 +52,138 @@ func trimmed(_ s: String, _ range: NSRange, kind: String) -> NSRange {
     return r
 }
 
-let args = CommandLine.arguments
-guard args.count >= 2 else {
-    FileHandle.standardError.write("usage: quick-select-ocr <image.png> [--patterns <json [[kind, regex]]>] [--lines]\n".data(using: .utf8)!)
-    exit(2)
-}
-let withLines = args.contains("--lines")
-var regexes: [(String, NSRegularExpression)] = []
-if let i = args.firstIndex(of: "--patterns"), i + 1 < args.count,
-   let list = try? JSONSerialization.jsonObject(with: Data(args[i + 1].utf8)) as? [[String]] {
-    for pair in list where pair.count == 2 {
-        guard let re = try? NSRegularExpression(pattern: pair[1]) else {
-            FileHandle.standardError.write("bad pattern \(pair[0])\n".data(using: .utf8)!)
-            exit(2)
-        }
-        regexes.append((pair[0], re))
+var compiled: [String: [(String, NSRegularExpression)]] = [:]
+
+func regexes(_ patterns: [[String]]) throws -> [(String, NSRegularExpression)] {
+    let key = patterns.map { $0.joined(separator: "\u{0}") }.joined(separator: "\u{1}")
+    if let hit = compiled[key] { return hit }
+    var out: [(String, NSRegularExpression)] = []
+    for pair in patterns where pair.count == 2 {
+        guard let re = try? NSRegularExpression(pattern: pair[1]) else { throw Failure(message: "bad pattern \(pair[0])") }
+        out.append((pair[0], re))
     }
+    compiled[key] = out
+    return out
 }
-let url = URL(fileURLWithPath: args[1])
-guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-      let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-    FileHandle.standardError.write("cannot read \(args[1])\n".data(using: .utf8)!)
+
+func recognize(_ req: Request) throws -> Data {
+    let res = try regexes(req.patterns)
+    guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: req.image) as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { throw Failure(message: "cannot read \(req.image)") }
+    let W = Double(image.width), H = Double(image.height)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    request.minimumTextHeight = 0
+    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+
+    func box(_ r: CGRect) -> (Double, Double, Double, Double) {
+        (Double(r.minX) * W, (1 - Double(r.maxY)) * H, Double(r.width) * W, Double(r.height) * H)
+    }
+
+    var matches: [Match] = []
+    var lines: [Line] = []
+    for obs in request.results ?? [] {
+        guard let cand = obs.topCandidates(1).first else { continue }
+        let s = cand.string
+        if req.lines == true {
+            let (x, y, w, h) = box(obs.boundingBox)
+            lines.append(Line(text: s, x: x, y: y, w: w, h: h))
+        }
+        let ns = s as NSString
+        var taken: [NSRange] = []
+        for (kind, re) in res {
+            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+                let r = trimmed(s, m.range, kind: kind)
+                if r.length < 2 || taken.contains(where: { NSIntersectionRange($0, r).length > 0 }) { continue }
+                let text = ns.substring(with: r)
+                if kind == "path" && !text.contains(where: { $0.isLetter }) { continue }
+                guard let range = Range(r, in: s),
+                      let rect = try? cand.boundingBox(for: range)?.boundingBox else { continue }
+                taken.append(r)
+                let (x, y, w, h) = box(rect)
+                matches.append(Match(text: text, kind: kind, x: x, y: y, w: w, h: h))
+            }
+        }
+    }
+    return try JSONEncoder().encode(Output(width: image.width, height: image.height, matches: matches, lines: req.lines == true ? lines : nil))
+}
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write("\(message)\n".data(using: .utf8)!)
     exit(1)
 }
-let W = Double(image.width), H = Double(image.height)
 
-let request = VNRecognizeTextRequest()
-request.recognitionLevel = .accurate
-request.usesLanguageCorrection = false
-request.minimumTextHeight = 0
-try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-
-func box(_ r: CGRect) -> (Double, Double, Double, Double) {
-    (Double(r.minX) * W, (1 - Double(r.maxY)) * H, Double(r.width) * W, Double(r.height) * H)
-}
-
-var matches: [Match] = []
-var lines: [Line] = []
-for obs in request.results ?? [] {
-    guard let cand = obs.topCandidates(1).first else { continue }
-    let s = cand.string
-    if withLines {
-        let (x, y, w, h) = box(obs.boundingBox)
-        lines.append(Line(text: s, x: x, y: y, w: w, h: h))
+// Keeps Vision loaded between requests; a fresh process pays ~100 ms more, and much more right after a rebuild.
+func serve(_ path: String, idle: Int32) -> Never {
+    unlink(path)
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { fail("socket path too long") }
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in bytes.enumerated() { buf[i] = b }
+        buf[bytes.count] = 0
     }
-    let ns = s as NSString
-    var taken: [NSRange] = []
-    for (kind, re) in regexes {
-        for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-            let r = trimmed(s, m.range, kind: kind)
-            if r.length < 2 || taken.contains(where: { NSIntersectionRange($0, r).length > 0 }) { continue }
-            let text = ns.substring(with: r)
-            if kind == "path" && !text.contains(where: { $0.isLetter || $0.isNumber }) { continue }
-            guard let range = Range(r, in: s),
-                  let rect = try? cand.boundingBox(for: range)?.boundingBox else { continue }
-            taken.append(r)
-            let (x, y, w, h) = box(rect)
-            matches.append(Match(text: text, kind: kind, x: x, y: y, w: w, h: h))
+    let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard bound == 0, listen(fd, 8) == 0 else { fail("cannot listen on \(path)") }
+    chmod(path, 0o600)
+    while true {
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        if poll(&p, 1, idle * 1000) == 0 { unlink(path); exit(0) }
+        let c = accept(fd, nil, nil)
+        if c < 0 { continue }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 65536)
+        while !data.contains(0x0A) {
+            let n = read(c, &buf, buf.count)
+            if n <= 0 { break }
+            data.append(buf, count: n)
         }
+        let reply: Data
+        do {
+            let line = data.prefix(while: { $0 != 0x0A })
+            reply = try recognize(try JSONDecoder().decode(Request.self, from: line))
+        } catch let e as Failure {
+            reply = (try? JSONEncoder().encode(["error": e.message])) ?? Data()
+        } catch {
+            reply = (try? JSONEncoder().encode(["error": "\(error)"])) ?? Data()
+        }
+        reply.withUnsafeBytes { p in
+            var off = 0
+            while off < p.count {
+                let n = write(c, p.baseAddress! + off, p.count - off)
+                if n <= 0 { break }
+                off += n
+            }
+        }
+        close(c)
     }
 }
 
-let out = Output(width: image.width, height: image.height, matches: matches, lines: withLines ? lines : nil)
-FileHandle.standardOutput.write(try JSONEncoder().encode(out))
+let args = CommandLine.arguments
+if args.count >= 3 && args[1] == "--serve" {
+    serve(args[2], idle: Int32(args.count >= 4 ? Int(args[3]) ?? 1200 : 1200))
+}
+guard args.count >= 2 else {
+    fail("usage: quick-select-ocr <image.png> [--patterns <json [[kind, regex]]>] [--lines]\n       quick-select-ocr --request <json>\n       quick-select-ocr --serve <socket> [idle seconds]")
+}
+if let i = args.firstIndex(of: "--request"), i + 1 < args.count {
+    do {
+        FileHandle.standardOutput.write(try recognize(try JSONDecoder().decode(Request.self, from: Data(args[i + 1].utf8))))
+        exit(0)
+    } catch let e as Failure { fail(e.message) } catch { fail("\(error)") }
+}
+var patterns: [[String]] = []
+if let i = args.firstIndex(of: "--patterns"), i + 1 < args.count {
+    guard let list = try? JSONSerialization.jsonObject(with: Data(args[i + 1].utf8)) as? [[String]] else { fail("bad --patterns") }
+    patterns = list
+}
+do {
+    FileHandle.standardOutput.write(try recognize(Request(image: args[1], patterns: patterns, lines: args.contains("--lines"))))
+} catch let e as Failure {
+    fail(e.message)
+}
