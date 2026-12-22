@@ -353,7 +353,7 @@ export default class Spaces extends View {
     ]);
   }
 
-  // A handoff sent with --space opens its chat as a tab there, once, if that space is on the same machine.
+  // A handoff sent with --space opens its chat as a tab there, once, if that space is on the same machine; --space new gives it a space of its own.
   async openInNamedSpaces(list) {
     let done;
     try { done = new Set(JSON.parse(localStorage.getItem("handoffs.placed") ?? "[]")); } catch { done = new Set(); }
@@ -362,6 +362,10 @@ export default class Spaces extends View {
       const id = `${h.machine ?? ""}/${h.key}`;
       if (!h.space || done.has(id) || this.handoffs.state(h) === "closed") continue;
       done.add(id);
+      if (h.space === "new") {
+        if (!this.handoffs.paneOf(h)) await this.handoffs.openTab(h, null, false);
+        continue;
+      }
       // A space on another machine is listed as "<machine>/sp…"; the handoff carries the sp… part.
       const space = spaces().find((s) => s.id === h.space || s.id.endsWith(`/${h.space}`));
       if (!space || (space.machine ?? null) !== (h.machine ?? null) || this.handoffs.paneOf(h)) continue;

@@ -174,7 +174,7 @@ export class Handoffs {
   // Where a handoff's tab goes: the space it was sent to, else the sender's space; null gives it a space of its own.
   spaceFor(h, from, ps = panes()) {
     const sp = spaces();
-    if (h.space) {
+    if (h.space && h.space !== "new") {
       const s = sp.find((x) => x.id === h.space || x.id.endsWith(`/${h.space}`));
       if (s && (s.machine ?? null) === (h.machine ?? null)) return s.id;
     }
