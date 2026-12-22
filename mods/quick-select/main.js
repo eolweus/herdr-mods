@@ -115,12 +115,85 @@ function complete(m, names) {
   return null;
 }
 
-// Recent messages of the chats shown in this tab, read from their transcripts: a chat's text isn't readable from another mod.
-async function chatTokens() {
+// Finds the transcript records a chat is showing, reading from the end: clusters of records holding runs of plain
+// words OCR read (markdown changes how code and bold look, not the words between); the first cluster with three
+// different runs wins, so a later message quoting one line doesn't. Runs on the chat's machine.
+const VISIBLE = String.raw`
+import glob, os, sys
+
+sid, needles = sys.argv[1], [n.encode() for n in sys.argv[2].split("\n") if n]
+found = glob.glob(os.path.expanduser("~/.claude/projects/*/%s.jsonl" % sid))
+if not found or not needles:
+    sys.exit(0)
+GAP, NEED = 30, min(3, len(needles))
+f = open(found[0], "rb")
+pos = f.seek(0, 2)
+records, rest = [], b""
+best, cur = None, None
+
+
+def close(c):
+    global best
+    if c and (best is None or len(c["seen"]) > len(best["seen"])):
+        best = c
+    return c is not None and len(c["seen"]) >= NEED
+
+
+# Newest first; only message text is drawn in a chat, so tool output is skipped before any search.
+done = False
+while pos > 0 and not done:
+    step = min(1 << 20, pos)
+    pos -= step
+    f.seek(pos)
+    parts = (f.read(step) + rest).split(b"\n")
+    rest = parts.pop(0) if pos > 0 else b""
+    if pos == 0:
+        parts.insert(0, rest)
+        rest = b""
+    for rec in reversed(parts):
+        i = len(records)
+        records.append(rec)
+        if cur and i - cur["last"] > GAP:
+            if close(cur):
+                done = True
+                break
+            cur = None
+        if b'"type":"text"' not in rec and b'"content":"' not in rec:
+            continue
+        got = {k for k, n in enumerate(needles) if n in rec}
+        if not got:
+            continue
+        if cur is None:
+            cur = {"first": i, "last": i, "seen": set()}
+        cur["last"] = i
+        cur["seen"] |= got
+if not done:
+    close(cur)
+if best is None:
+    sys.exit(0)
+lo, hi = max(0, best["first"] - 2), min(len(records) - 1, best["last"] + 2)
+sys.stdout.buffer.write(b"\n".join(reversed(records[lo:hi + 1])))
+`;
+
+function needles(lines) {
+  const out = new Set();
+  for (const l of lines) {
+    for (const run of l.text.split(/[^A-Za-z ]+/)) {
+      const r = run.trim().replace(/\s+/g, " ");
+      if (r.length >= 20 && r.split(" ").length >= 4) out.add(r);
+    }
+  }
+  return [...out].slice(0, 300);
+}
+
+// A chat's text isn't readable from another mod, so the messages a shown chat has on screen come from its transcript.
+async function chatTokens(lines) {
   const tab = focused()?.tab;
   const chats = shared("herdr-chat:chats") ?? {};
   const shown = panes().filter((p) => p.mod === "herdr-chat" && p.tab === tab).map((p) => chats[p.pane]).filter((c) => c?.session && (c.backend ?? "claude") === "claude");
-  const reads = shown.map((c) => exec("sh", ["-c", 'f=$(ls "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | head -1) && [ -n "$f" ] && tail -c 200000 "$f"', "_", c.session], { on: c.machine ?? null, timeout: 3000 }).catch(() => null));
+  const find = needles(lines).join("\n");
+  if (!shown.length || !find) return [];
+  const reads = shown.map((c) => exec("python3", ["-c", VISIBLE, c.session, find], { on: c.machine ?? null, timeout: 3000 }).catch(() => null));
   const out = new Set();
   const add = (text) => { for (const t of tokens(text)) if (t.text.length >= 8) out.add(t.text); };
   for (const r of await Promise.all(reads)) {
@@ -297,7 +370,6 @@ export default class QuickSelect extends View {
     const dir = `${home()}/.cache/herdr-quick-select`;
     const shot = `${dir}/shot.png`;
     cx.timer.after(1500, () => { if (this.state === "shooting") { this.slow = true; cx.notify(); } });
-    const chat = chatTokens().catch(() => []);
     const req = JSON.stringify({ image: shot, patterns: PATTERNS, lines: true });
     const r = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "sh", "-c", OCR, "_", dir, `${appHome()}/mods/quick-select/ocr/main.swift`, req, shot], { timeout: 180000 });
     if (r.code !== 0) throw new Error(`ocr: ${r.stderr.trim().split("\n").pop()}`);
@@ -307,7 +379,7 @@ export default class QuickSelect extends View {
     const px = (b) => ({ x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale });
     const matches = out.matches.map((m) => ({ text: m.text, kind: m.kind, cut: m.cut, ...px(m) }));
     const lines = (out.lines ?? []).map((l) => ({ text: l.text, ...px(l) }));
-    const wrapped = correct(matches, lines, await chat);
+    const wrapped = correct(matches, lines, await chatTokens(lines).catch(() => []));
     matches.sort((a, b) => b.y - a.y || a.x - b.x);
     const byText = new Map();
     for (const m of matches) if (!byText.has(m.text)) byText.set(m.text, byText.size);
@@ -329,10 +401,12 @@ export default class QuickSelect extends View {
     closeOverlay(props().overlay);
   }
 
-  pick(hint, paste, cx) {
+  // Shift pastes into the focused terminal; Option opens a URL in a Chrome incognito window.
+  pick(hint, mode, cx) {
     cx.write_to_clipboard(hint.text);
     this.dismiss();
-    if (paste) cx.timer.after(60, () => run("terminal.paste"));
+    if (mode === "paste") cx.timer.after(60, () => run("terminal.paste"));
+    if (mode === "incognito" && /^https?:\/\//.test(hint.text)) exec("open", ["-na", "Google Chrome", "--args", "--incognito", hint.text]);
   }
 
   key(e, cx) {
@@ -340,14 +414,14 @@ export default class QuickSelect extends View {
     if (e.keystroke === "escape") return this.dismiss();
     if (this.state !== "ready") return;
     if (e.keystroke === "backspace") { this.typed = this.typed.slice(0, -1); return cx.notify(); }
-    const ch = e.key_char;
-    if (!ch || ch.length !== 1) return;
-    const lower = ch.toLowerCase();
-    if (!ALPHABET.includes(lower)) return;
-    this.paste = this.typed ? this.paste || ch !== lower : ch !== lower;
-    const typed = this.typed + lower;
+    // Option turns letters into symbols (å, ß), so read the key printed on the keycap, not the character typed.
+    const k = (e.key ?? "").toLowerCase();
+    if (k.length !== 1 || !ALPHABET.includes(k)) return;
+    const mode = e.modifiers?.alt ? "incognito" : e.modifiers?.shift ? "paste" : "copy";
+    if (!this.typed || mode !== "copy") this.mode = mode;
+    const typed = this.typed + k;
     const hit = this.hints.find((h) => h.label === typed);
-    if (hit) return this.pick(hit, this.paste, cx);
+    if (hit) return this.pick(hit, this.mode, cx);
     this.typed = this.hints.some((h) => h.label.startsWith(typed)) ? typed : "";
     cx.notify();
   }

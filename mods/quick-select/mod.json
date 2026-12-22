@@ -8,7 +8,7 @@
     "height": 1,
     "at": {"x": 0, "y": 0}
   },
-  "description": "Ctrl+Shift+Space labels paths, URLs, hashes and ids anywhere in the window (terminals, chats, viewers). Type a label to copy it; type it in capitals to paste it into the focused terminal too. Esc cancels.",
+  "description": "Ctrl+Shift+Space labels paths, URLs, hashes and ids anywhere in the window (terminals, chats, viewers). Type a label to copy it; type it in capitals to paste it into the focused terminal too, or with Option to open a link in a Chrome incognito window. Esc cancels.",
   "palette": [
     {
       "title": "Quick select",
