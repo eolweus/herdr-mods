@@ -117,8 +117,8 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-// Keeps Vision loaded between requests; a fresh process pays ~100 ms more, and much more right after a rebuild.
-func serve(_ path: String, idle: Int32) -> Never {
+// Keeps Vision loaded between requests. macOS evicts an idle model, so the last image is re-read every few minutes to keep it resident.
+func serve(_ path: String, warm: Int32) -> Never {
     unlink(path)
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     var addr = sockaddr_un()
@@ -134,9 +134,14 @@ func serve(_ path: String, idle: Int32) -> Never {
     }
     guard bound == 0, listen(fd, 8) == 0 else { fail("cannot listen on \(path)") }
     chmod(path, 0o600)
+    var last: Request?
     while true {
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        if poll(&p, 1, idle * 1000) == 0 { unlink(path); exit(0) }
+        if poll(&p, 1, warm * 1000) == 0 {
+            if !FileManager.default.fileExists(atPath: path) { exit(0) }
+            if let r = last { _ = try? recognize(r) }
+            continue
+        }
         let c = accept(fd, nil, nil)
         if c < 0 { continue }
         var data = Data()
@@ -149,7 +154,9 @@ func serve(_ path: String, idle: Int32) -> Never {
         let reply: Data
         do {
             let line = data.prefix(while: { $0 != 0x0A })
-            reply = try recognize(try JSONDecoder().decode(Request.self, from: line))
+            let req = try JSONDecoder().decode(Request.self, from: line)
+            last = req
+            reply = try recognize(req)
         } catch let e as Failure {
             reply = (try? JSONEncoder().encode(["error": e.message])) ?? Data()
         } catch {
@@ -169,10 +176,10 @@ func serve(_ path: String, idle: Int32) -> Never {
 
 let args = CommandLine.arguments
 if args.count >= 3 && args[1] == "--serve" {
-    serve(args[2], idle: Int32(args.count >= 4 ? Int(args[3]) ?? 1200 : 1200))
+    serve(args[2], warm: Int32(args.count >= 4 ? Int(args[3]) ?? 240 : 240))
 }
 guard args.count >= 2 else {
-    fail("usage: quick-select-ocr <image.png> [--patterns <json [[kind, regex]]>] [--lines]\n       quick-select-ocr --request <json>\n       quick-select-ocr --serve <socket> [idle seconds]")
+    fail("usage: quick-select-ocr <image.png> [--patterns <json [[kind, regex]]>] [--lines]\n       quick-select-ocr --request <json>\n       quick-select-ocr --serve <socket> [warm-up seconds]")
 }
 if let i = args.firstIndex(of: "--request"), i + 1 < args.count {
     do {
