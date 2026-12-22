@@ -338,8 +338,6 @@ if command -v detach >/dev/null 2>&1; then
 else
   nohup "$bin" --serve "$sock" >/dev/null 2>&1 &
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$sock" ] && break; sleep 0.1; done
-ask && exit 0
 exec "$bin" --request "$req"
 `;
 
@@ -371,6 +369,7 @@ export default class QuickSelect extends View {
     const shot = `${dir}/shot.png`;
     cx.timer.after(1500, () => { if (this.state === "shooting") { this.slow = true; cx.notify(); } });
     const req = JSON.stringify({ image: shot, patterns: PATTERNS, lines: true });
+    const t0 = Date.now();
     const r = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "sh", "-c", OCR, "_", dir, `${appHome()}/mods/quick-select/ocr/main.swift`, req, shot], { timeout: 180000 });
     if (r.code !== 0) throw new Error(`ocr: ${r.stderr.trim().split("\n").pop()}`);
     const out = JSON.parse(r.stdout);
@@ -379,7 +378,10 @@ export default class QuickSelect extends View {
     const px = (b) => ({ x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale });
     const matches = out.matches.map((m) => ({ text: m.text, kind: m.kind, cut: m.cut, ...px(m) }));
     const lines = (out.lines ?? []).map((l) => ({ text: l.text, ...px(l) }));
+    const t1 = Date.now();
     const wrapped = correct(matches, lines, await chatTokens(lines).catch(() => []));
+    const t2 = Date.now();
+    exec("sh", ["-c", 'printf "%s ocr=%s chat=%s\\n" "$(date +%FT%T)" "$1" "$2" >> "$3"', "_", String(t1 - t0), String(t2 - t1), `${dir}/timing.log`]);
     matches.sort((a, b) => b.y - a.y || a.x - b.x);
     const byText = new Map();
     for (const m of matches) if (!byText.has(m.text)) byText.set(m.text, byText.size);
