@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Quick select",
+  "overlay": {
+    "kind": "popup",
+    "frame": "none",
+    "width": 1,
+    "height": 1,
+    "at": {"x": 0, "y": 0}
+  },
+  "description": "Ctrl+Shift+Space labels paths, URLs, hashes and ids anywhere in the window (terminals, chats, viewers). Type a label to copy it; type it in capitals to paste it into the focused terminal too. Esc cancels.",
+  "palette": [
+    {
+      "title": "Quick select",
+      "command": "mod.open",
+      "args": {"name": "quick-select"},
+      "words": "quick select copy path url hash hint"
+    }
+  ]
+}
