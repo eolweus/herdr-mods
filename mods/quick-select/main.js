@@ -1,5 +1,5 @@
 import { View, div, svg } from "gpui-kit";
-import { appHome, checking, closeOverlay, exec, focused, home, notify, panes, props, run, settings, terminalRows, theme } from "herdr";
+import { appHome, checking, closeOverlay, exec, focused, home, panes, props, run, settings, shared, spaces, terminalRows, theme } from "herdr";
 
 // Shared with the OCR helper (NSRegularExpression), so keep to syntax both engines read the same way.
 const PATTERNS = [
@@ -84,6 +84,23 @@ function correct(matches) {
   }
 }
 
+// The opposite hue of the shown space's machine color, so hints never blend into that machine's chrome.
+function highlight(t) {
+  const machine = spaces().find((x) => x.active)?.machine ?? "local";
+  const hex = (shared("machine.colors") ?? {})[machine] ?? t.accent;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 180 + 360) % 360;
+  const sat = 0.85, light = 0.62;
+  const c = (1 - Math.abs(2 * light - 1)) * sat, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = light - c / 2;
+  const [R, G, B] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const out = [R, G, B].map((v) => Math.round((v + m) * 255));
+  const ink = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2] > 140 ? "#141414" : "#ffffff";
+  return { color: `#${out.map((v) => v.toString(16).padStart(2, "0")).join("")}`, ink };
+}
+
 function labels(n) {
   if (n <= ALPHABET.length) return [...ALPHABET.slice(0, n)];
   const out = [];
@@ -93,7 +110,8 @@ function labels(n) {
 
 // Asks the warm OCR server, else builds the helper if main.swift changed, starts a server and reads directly.
 const OCR = String.raw`
-dir=$1 src=$2 req=$3
+dir=$1 src=$2 req=$3 shot=$4
+mkdir -p "$dir" && herdr-app shot "$shot" >/dev/null || { echo "window shot failed" >&2; exit 3; }
 v=$(stat -f %m "$src" 2>/dev/null || stat -c %Y "$src")
 bin="$dir/ocr-$v" sock="$dir/ocr-$v.sock"
 ask() { [ -S "$sock" ] && out=$(printf '%s\n' "$req" | nc -U "$sock" 2>/dev/null) && [ -n "$out" ] && printf '%s' "$out"; }
@@ -131,21 +149,16 @@ export default class QuickSelect extends View {
         this.error = String(e?.message ?? e);
       }
       cx.notify();
-      if (this.state === "ready") cx.timer.after(16, () => { this.shown = true; cx.notify(); });
-      else cx.timer.after(this.state === "empty" ? 900 : 5000, () => this.dismiss());
+      if (this.state !== "ready") cx.timer.after(this.state === "empty" ? 900 : 5000, () => this.dismiss());
     });
   }
 
   async read(cx) {
     const dir = `${home()}/.cache/herdr-quick-select`;
     const shot = `${dir}/shot.png`;
-    const s = await exec("sh", ["-c", 'mkdir -p "$1" && exec env HERDR_APP_HOME="$2" herdr-app shot "$3"', "_", dir, appHome(), shot]);
-    if (s.code !== 0) throw new Error(`shot: ${s.stderr.trim() || s.stdout.trim()}`);
-    this.state = "reading";
-    cx.notify();
-    cx.timer.after(1500, () => { if (this.state === "reading") { this.slow = true; cx.notify(); } });
+    cx.timer.after(1500, () => { if (this.state === "shooting") { this.slow = true; cx.notify(); } });
     const req = JSON.stringify({ image: shot, patterns: PATTERNS });
-    const r = await exec("sh", ["-c", OCR, "_", dir, `${appHome()}/mods/quick-select/ocr/main.swift`, req], { timeout: 180000 });
+    const r = await exec("env", [`HERDR_APP_HOME=${appHome()}`, "sh", "-c", OCR, "_", dir, `${appHome()}/mods/quick-select/ocr/main.swift`, req, shot], { timeout: 180000 });
     if (r.code !== 0) throw new Error(`ocr: ${r.stderr.trim().split("\n").pop()}`);
     const out = JSON.parse(r.stdout);
     if (out.error) throw new Error(`ocr: ${out.error}`);
@@ -169,7 +182,6 @@ export default class QuickSelect extends View {
     cx.write_to_clipboard(hint.text);
     this.dismiss();
     if (paste) cx.timer.after(60, () => run("terminal.paste"));
-    else notify({ title: "Copied", body: hint.text, level: "success", timeout: 1500 });
   }
 
   key(e, cx) {
@@ -195,48 +207,35 @@ export default class QuickSelect extends View {
         .text_size(12.5).text_color(t.muted).children(items));
   }
 
-  kbd(t, s) {
-    return div().px(6).py(1).rounded(4).bg(t.raised).border_1().border_color(t.border).text_size(11.5).text_color(t.foreground).child(s);
-  }
-
   render() {
     const t = theme();
-    const accent = t.accent.slice(0, 7);
     const mono = settings().font_family ?? "JetBrains Mono";
     const root = div().id("quick-select").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_size_change((size) => { this.size = size; })
       .on_mouse_down("left", () => this.dismiss())
       .size_full().relative();
-    if (this.state === "shooting") return root;
-    root.bg("#0000004d");
-    if (this.state === "reading") {
-      return root.child(this.bar(t,
-        svg("mods/workspace-chrome/spinner.svg").size(13).text_color(t.working).spin(900),
-        div().text_color(t.foreground).child(this.slow ? "Loading text recognition, the first run after an update takes up to a minute" : "Reading the window")));
+    if (this.state === "shooting") {
+      return this.slow ? root.child(this.bar(t, svg("mods/workspace-chrome/spinner.svg").size(13).text_color(t.working).spin(900),
+        div().text_color(t.foreground).child("Loading text recognition, the first run after an update takes up to a minute"))) : root;
     }
     if (this.state !== "ready") {
       return root.child(this.bar(t, div().text_color(this.state === "error" ? t.blocked : t.foreground)
         .child(this.state === "empty" ? "Nothing to select here" : `Quick select failed: ${this.error}`)));
     }
     const width = this.size?.width ?? 0;
+    const hl = this.hl ??= highlight(t);
     for (const h of this.hints) {
       if (!h.label.startsWith(this.typed)) continue;
-      const fade = (el) => el.opacity(this.shown ? 1 : 0).transition("opacity", { duration: 140, easing: "ease-out" });
-      root.child(fade(div().absolute().left(h.x - 3).top(h.y - 2).w(h.w + 6).h(h.h + 4).rounded(4)
-        .bg(`${accent}26`).border_1().border_color(`${accent}b3`)));
-      const size = Math.max(11, Math.min(15, h.h * 0.8));
-      const pill = fade(div().absolute().top(h.y + h.h / 2 - (size + 6) / 2).h(size + 6).px(5).rounded(5).flex().items_center()
-        .bg(t.accent).shadow_md().text_color(t.accent_foreground).text_size(size).font_weight(800).font_family(mono)
+      root.child(div().absolute().left(h.x - 2).top(h.y - 1).w(h.w + 4).h(h.h + 2).rounded(3)
+        .bg(`${hl.color}33`).border_1().border_color(`${hl.color}cc`));
+      const size = Math.max(11, Math.min(16, h.h * 0.85));
+      const chip = div().absolute().top(h.y - 2).h(h.h + 4).px(4).rounded(4).flex().items_center()
+        .bg(hl.color).text_color(hl.ink).text_size(size).font_weight(800).font_family(mono)
         .child(this.typed
-          ? div().flex().child(div().text_color(`${t.accent_foreground.slice(0, 7)}80`).child(this.typed)).child(h.label.slice(this.typed.length))
-          : h.label));
-      root.child(h.x > 28 ? pill.right(width - h.x + 6) : pill.left(h.x - 3));
+          ? div().flex().child(div().text_color(`${hl.ink}80`).child(this.typed)).child(h.label.slice(this.typed.length))
+          : h.label);
+      root.child(h.x > 24 ? chip.right(width - h.x + 4) : chip.left(h.x - 4));
     }
-    return root.child(this.bar(t,
-      h_row(this.kbd(t, "a–z"), "copy"), h_row(this.kbd(t, "⇧"), "copy and paste"), h_row(this.kbd(t, "esc"), "cancel")));
+    return root;
   }
-}
-
-function h_row(...items) {
-  return div().flex().items_center().gap(5).children(items);
 }
