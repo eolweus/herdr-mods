@@ -150,8 +150,8 @@ export default class Spaces extends View {
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its where() at the last look
     this.watching = new Map(); // local repos' pending folder watches
-    // Spaces made while this runs wait (at most a moment) for their git, so a
-    // worktree appears under its repo instead of jumping there.
+    // Spaces made while this runs wait (at most a moment) for their git, so the
+    // row doesn't jump when its branch arrives.
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
     this.pressed = null;
@@ -636,25 +636,12 @@ export default class Spaces extends View {
     return out;
   }
 
-  // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
     const sp = spaces(), ps = panes(), chats = shared("herdr-chat:chats");
     const ready = (w) => this.shown.has(w.id) || where(w, ps, chats) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps, chats)] ?? null }));
-    const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
-    const nested = (r) => r.g?.linked && mains.has(r.g.repo);
-    const out = [];
-    const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
-    for (const r of list) {
-      if (nested(r)) continue;
-      out.push({ ...r, tree: null });
-      if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
-      placed.add(r.g.repo);
-      const kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
-      kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
-    }
-    // Unsectioned spaces first, then each section's in the sections' order; a worktree goes with its main.
+    const out = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps, chats)] ?? null, tree: null }));
+    // Unsectioned spaces first, then each section's in the sections' order.
     const rank = new Map(sections().map((s, n) => [s.id, n]));
     const of = sectionOf();
     let main = null;
