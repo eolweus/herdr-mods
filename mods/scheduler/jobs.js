@@ -1,3 +1,5 @@
+import { exec } from "herdr";
+
 // Scheduled jobs on one machine: systemd user timers (Linux), launchd agents with a schedule (macOS),
 // and crontab lines wherever crontab exists. Lines are "<kind>\t<fields...>".
 export const LIST = String.raw`
@@ -350,3 +352,21 @@ export function parseDetail(stdout) {
     return { kind, title, lines };
   });
 }
+
+const run = (script, args, on) => exec("sh", ["-c", script, "sh", ...args], { on, timeout: 30000 });
+
+// The action's positional arguments for each kind.
+function args(job, action, extra) {
+  if (job.kind === "systemd") return action === "schedule" || action === "group" ? [job.unit, extra] : [job.unit, job.service];
+  if (job.kind === "launchd") {
+    if (action === "group") return [job.name, job.path, extra];
+    return action === "schedule" ? [job.name, job.path, extra.key, JSON.stringify(extra.value)] : [job.name, job.path];
+  }
+  return action === "schedule" || action === "group" ? [job.line, extra] : [job.line, job.command];
+}
+
+export async function act(job, action, extra) {
+  const r = await run(ACTIONS[job.kind][action], args(job, action, extra), job.machine);
+  if (r.code !== 0) throw new Error(r.stderr.trim() || `${action} failed (${r.code})`);
+}
+

@@ -6,7 +6,8 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { closeOverlay, exec, machines, openOverlay, props, setShared, shared, theme } from "herdr";
-import { parseLaunchd } from "./jobs.js";
+import { act, parseLaunchd } from "./jobs.js";
+import { groupSection, sidebarSection } from "./ui.js";
 
 export const UNIT = (slug) => `herdr-claude-${slug}`;
 export const LABEL = (slug) => `com.herdr.claude.${slug}`;
@@ -167,6 +168,15 @@ export async function setSidebar(job, space) {
   if (r.code !== 0) throw new Error(r.stderr.trim() || `couldn't save the setting (${r.code})`);
 }
 
+// The job a run just installed, enough for act(): a new run has no listed job yet.
+async function madeJob(slug, machine) {
+  const r = await exec("sh", ["-c", 'uname; printf %s "$HOME"'], { on: machine });
+  const [os, home] = r.stdout.split("\n");
+  return os === "Darwin"
+    ? { kind: "launchd", machine, name: LABEL(slug), path: `${home}/Library/LaunchAgents/${LABEL(slug)}.plist` }
+    : { kind: "systemd", machine, unit: `${UNIT(slug)}.timer` };
+}
+
 export async function removeRun(job) {
   const r = await sh(REMOVE[job.kind], [job.claude.slug], job.machine);
   if (r.code !== 0) throw new Error(r.stderr.trim() || `delete failed (${r.code})`);
@@ -178,8 +188,8 @@ export async function readPrompt(job) {
   return r.stdout.replace(/\n$/, "");
 }
 
-export function openEditor(job, slugs) {
-  openOverlay({ mod: "scheduler", kind: "dialog", width: 600, modal: true, props: { field: "claude", edit: job ?? null, slugs } });
+export function openEditor(job, slugs, groups = []) {
+  openOverlay({ mod: "scheduler", kind: "dialog", width: 600, modal: true, props: { field: "claude", edit: job ?? null, slugs, groups } });
 }
 
 // The dialog for a new run, or for changing one (machine and slug stay).
@@ -196,6 +206,9 @@ export class ClaudeEditor {
     this.error = null;
     this.saving = false;
     this.pickId = null;
+    this.sidebar = job?.sidebar ?? null;
+    this.groups = (p.groups ?? []).filter((g) => g !== job?.tag && g !== "Claude runs");
+    this.group = InputState.new({ value: job?.tag ?? "", placeholder: "Claude runs" });
     this.name = InputState.new({ value: job?.claude.name ?? "", placeholder: "Morning PR review" });
     this.schedule = InputState.new({ value: job?.editable ?? "daily 09:00", placeholder: "daily 09:00" });
     this.prompt = TextareaState.new({ placeholder: "What should Claude do each time?" });
@@ -224,7 +237,9 @@ export class ClaudeEditor {
     const name = this.name.value().trim();
     const prompt = this.prompt.value().trim();
     const schedule = this.schedule.value().trim();
-    this.error = !name ? "Give it a name." : !this.folder ? "Pick a folder." : !prompt ? "Write a prompt." : !schedule ? "Set a schedule." : null;
+    const group = this.group.value().trim();
+    this.error = !name ? "Give it a name." : !this.folder ? "Pick a folder." : !prompt ? "Write a prompt." : !schedule ? "Set a schedule."
+      : group && !/^[\w.@ -]+$/.test(group) ? "Group: letters, digits, spaces and . - _ @ only." : null;
     if (this.error) return cx.notify();
     let slug = this.job?.claude.slug;
     if (!slug) {
@@ -238,6 +253,9 @@ export class ClaudeEditor {
     cx.spawn(async (cx) => {
       try {
         await install({ slug, name, folder: this.folder, prompt, schedule, mode: this.mode, model: this.model, machine: this.machine, paused: this.job?.paused });
+        const sidebarId = `herdr-claude-${slug}`;
+        if (this.sidebar !== (this.job?.sidebar ?? null)) await setSidebar({ sidebarId, machine: this.machine, claude: true }, this.sidebar);
+        if (group !== (this.job?.tag ?? "")) await act(this.job ?? await madeJob(slug, this.machine), "group", group);
         setShared("scheduler.changed", Date.now());
         closeOverlay(this.p.overlay);
       } catch (e) {
@@ -291,9 +309,11 @@ export class ClaudeEditor {
         .child(v_flex().gap(5).child(label("Permissions")).child(h_flex().gap(5).children(MODES.map(([k, text]) => chip(`p-${k}`, text, this.mode === k, () => { this.mode = k; })))))
         .child(v_flex().gap(5).child(label("Model")).child(h_flex().gap(5).children(MODELS.map(([k, text]) => chip(`mo-${k || "default"}`, text, this.model === k, () => { this.model = k; }))))))
       .child(div().text_size(11).text_color(this.mode === "bypassPermissions" ? t.blocked : t.dim).child(modeInfo?.[2] ?? ""))
+      .child(groupSection(t, this.group, this.groups, null))
+      .child(sidebarSection(t, this, this.machine))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .child(h_flex().pt(4).gap(8).items_center()
-        .child(div().flex_1().text_size(11).text_color(t.dim).child("Runs claude -p in the folder; each run is kept as a session you can open as a chat."))
+        .child(div().flex_1().text_size(11).text_color(t.dim).child(this.sidebar ? "Each run opens as a chat in the sidebar and is listed under Scheduled runs." : "Runs claude -p in the folder; each run is kept as a session you can open as a chat."))
         .child(button("ce-cancel", "Cancel", false, () => closeOverlay(this.p.overlay)))
         .child(button("ce-save", this.saving ? "Saving…" : this.job ? "Save" : "Create", true, (_e, cx) => this.save(cx))));
   }
