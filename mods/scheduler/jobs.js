@@ -2,15 +2,19 @@
 // and crontab lines wherever crontab exists. Lines are "<kind>\t<fields...>".
 export const LIST = String.raw`
 t=$(printf '\t')
-# The first argument that is a script file, if it runs claude -p.
+# The first argument that is a script file, if it runs claude -p or scheduled-chat.
 scriptclaude() {
   for w in "$@"; do
     [ -f "$w" ] && grep -Iq . "$w" 2>/dev/null || continue
-    grep -Eq '(^|[^#[:alnum:]_./-])claude[[:space:]]+(-p|--print)' "$w" && printf '%s' "$w"
+    grep -Eq '(^|[^#[:alnum:]_./-])claude[[:space:]]+(-p|--print)|(^|[^#[:alnum:]_.-])scheduled-chat"?[[:space:]]+run' "$w" && printf '%s' "$w"
     return
   done
 }
 printf 'H%s%s\n' "$t" "$HOME"
+# Jobs whose runs open as a chat in a Herdr space: <job id> and the space.
+for f in "$HOME"/.config/scheduled-chats/sidebar/*; do
+  [ -s "$f" ] && printf 'B%s%s%s%s\n' "$t" "$(basename "$f")" "$t" "$(head -1 "$f")"
+done
 for d in "$HOME"/.config/herdr-claude/*/; do
   [ -f "$d/job.env" ] || continue
   s=$(basename "$d"); o="$HOME/.local/state/herdr-claude/$s"
@@ -38,7 +42,10 @@ if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/nu
     svc=$(systemctl --user show "$u" -p Unit --value 2>/dev/null)
     systemctl --user show "$svc" -p Result,ExecMainStatus,ActiveState,ExecStart --no-pager 2>/dev/null | stamp V "$u"
     argv=$(systemctl --user show "$svc" -p ExecStart --value 2>/dev/null | sed -n 's/.*argv\[\]=\([^;]*\);.*/\1/p' | head -1)
-    printf 'V%s%s%sScriptClaude=%s\n' "$t" "$u" "$t" "$(scriptclaude $argv)"
+    sc=$(scriptclaude $argv); sj=
+    [ -n "$sc" ] && sj=$(sed -n 's/.*scheduled-chat"\{0,1\}[[:space:]][[:space:]]*run[[:space:]].*--job[[:space:]][[:space:]]*"\{0,1\}\([A-Za-z0-9_.-]*\).*/\1/p' "$sc" | head -1)
+    printf 'V%s%s%sScriptClaude=%s\n' "$t" "$u" "$t" "$sc"
+    printf 'V%s%s%sScheduledJob=%s\n' "$t" "$u" "$t" "$sj"
   done
 fi
 if [ "$(uname)" = Darwin ]; then
@@ -198,7 +205,7 @@ function claudeRun(r) {
 }
 
 export function parseJobs(stdout, machine) {
-  const units = {}, services = {}, launchd = [], status = {}, cron = [], runs = {};
+  const units = {}, services = {}, launchd = [], status = {}, cron = [], runs = {}, sidebars = {};
   let home = null;
   const scripts = {};
   let disabled = new Set();
@@ -212,6 +219,7 @@ export function parseJobs(stdout, machine) {
     else if (f[0] === "S") { const [k, v] = f.slice(2).join("\t").trim().split(" = "); (status[f[1]] ??= {})[k] = v; }
     else if (f[0] === "C") cron.push(f.slice(1).join("\t"));
     else if (f[0] === "H") home = f[1];
+    else if (f[0] === "B" && f[2]) sidebars[f[1]] = /\bsp[0-9a-f]{8,64}\b/.exec(f[2])?.[0] ?? f[2];
     else if (f[0] === "Q") scripts[f[1]] = f[2];
     else if (f[0] === "K" && f[2]) { const [k, v] = kv(f.slice(2).join("\t")); (runs[f[1]] ??= { slug: f[1] })[k] = v; }
   }
@@ -231,7 +239,7 @@ export function parseJobs(stdout, machine) {
       running: svc.ActiveState === "active" || svc.ActiveState === "activating",
       failed: svc.Result && svc.Result !== "success", exit: svc.ExecMainStatus, overridden: ours,
       tag: u.XGroup || null, template: u.Unit?.includes("@") ? u.Unit.split("@")[0] : null,
-      claude: claudeRun(runs[u.XClaude]), script: svc.ScriptClaude || null,
+      claude: claudeRun(runs[u.XClaude]), script: svc.ScriptClaude || null, scheduledJob: svc.ScheduledJob || null,
       runsClaude: CLAUDE_CMD.test(svc.ExecStart ?? "") || Boolean(svc.ScriptClaude) || CLAUDE_HINT.test(u.Description ?? ""),
     });
   }
@@ -264,9 +272,16 @@ export function parseJobs(stdout, machine) {
       about: m[2], schedule: m[1], editable: m[1], next: null, last: null, paused, running: false, failed: false, tag: above, runsClaude: CLAUDE_CMD.test(m[2]),
     });
   }
-  for (const j of jobs) j.home = home;
+  for (const j of jobs) {
+    j.home = home;
+    j.sidebarId = sidebarId(j);
+    j.sidebar = j.sidebarId ? sidebars[j.sidebarId] ?? null : null;
+  }
   return jobs.sort((a, b) => (a.paused - b.paused) || ((a.next ?? Infinity) - (b.next ?? Infinity)) || a.name.localeCompare(b.name));
 }
+
+// The id a job's "open runs in the sidebar" setting is kept under: its scheduled-chat --job, or herdr-claude-<slug> for our runs.
+export const sidebarId = (j) => (j.claude ? `herdr-claude-${j.claude.slug}` : j.scheduledJob ?? null);
 
 const NONE = "";
 

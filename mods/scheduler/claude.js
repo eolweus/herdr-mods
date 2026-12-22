@@ -1,6 +1,8 @@
 // Scheduled Claude runs: `claude -p <prompt>` in a folder on a timer (systemd on Linux, launchd on macOS).
 // Each run lives in ~/.config/herdr-claude/<slug>/ (job.env, prompt.md); outputs go to
 // ~/.local/state/herdr-claude/<slug>/ (<time>.json per run, last.json, runs).
+// A job with ~/.config/scheduled-chats/sidebar/herdr-claude-<slug> runs as a herdr-chat handoff in that space instead.
+// Either way the run goes in ~/.local/state/scheduled-chats/runs.jsonl, which chat history's "Scheduled runs" reads.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { closeOverlay, exec, machines, openOverlay, props, setShared, shared, theme } from "herdr";
@@ -26,8 +28,29 @@ mkdir -p "$out"
 export PATH="$RUN_PATH"
 cd "$FOLDER" || { echo "No such folder: $FOLDER" >&2; exit 1; }
 ts=$(date +%Y%m%d-%H%M%S)
+title="$NAME · $(date +%Y-%m-%d)"
+reg="$HOME/.local/state/scheduled-chats"; mkdir -p "$reg"
+js() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+log() { printf '{"job": "herdr-claude-%s", "title": "%s", "at": "%s", "%s": "%s", "cwd": "%s"}\n' "$s" "$(js "$NAME")" "$ts" "$1" "$2" "$(js "$FOLDER")" >> "$reg/runs.jsonl"; }
+space=$(head -1 "$HOME/.config/scheduled-chats/sidebar/herdr-claude-$s" 2>/dev/null)
+handoff="$HOME/.config/herdr-chat/bin/handoff"
+if [ -n "$space" ] && [ -x "$handoff" ]; then
+  m=$(head -1 "$HOME/.config/herdr-chat/machine" 2>/dev/null || head -1 "$HOME/.local/state/herdr-chat/machine" 2>/dev/null || hostname -s)
+  [ -n "$MODEL" ] && set -- --model "$MODEL"
+  r=$({ printf 'Started by the "%s" schedule. Work unattended as the brief below says, without waiting for answers; the person may read along and follow up in this chat.\n\n---\n\n' "$NAME"; cat "$d/prompt.md"; } |
+    "$handoff" post --to "$m" --kind standalone --title "$title" --project "$FOLDER" --space "$space" "$@" - 2> "$out/$ts.err")
+  code=$?
+  id=$(printf '%s\n' "$r" | sed -n 's/^posted \([^ ]*\) .*/\1/p' | head -1)
+  [ -n "$id" ] && log handoff "$id"
+  [ -s "$out/$ts.err" ] || rm -f "$out/$ts.err"
+  printf '%s %s\n' "$ts" "$code" >> "$out/runs"
+  exit $code
+fi
+sid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z')
+log session "$sid"
 if [ "$MODE" = bypassPermissions ]; then set -- --dangerously-skip-permissions; else set -- --permission-mode "$MODE"; fi
 [ -n "$MODEL" ] && set -- "$@" --model "$MODEL"
+set -- "$@" --session-id "$sid" --name "$title"
 "$CLAUDE" -p "$(cat "$d/prompt.md")" --output-format json "$@" > "$out/$ts.json" 2> "$out/$ts.err" < /dev/null
 code=$?
 [ -s "$out/$ts.err" ] || rm -f "$out/$ts.err"
@@ -130,6 +153,18 @@ async function install(job) {
     r = await sh(INSTALL_SYSTEMD, [job.slug, jobEnv, job.prompt, RUNNER, service, timer, paused], job.machine);
   }
   if (r.code !== 0) throw new Error(r.stderr.trim() || `install failed (${r.code})`);
+}
+
+// $1 the job's sidebar id, $2 a space id, or empty to run headless again; $3 the runner, rewritten so an older one learns the setting.
+const SIDEBAR = String.raw`
+d="$HOME/.config/scheduled-chats/sidebar"; mkdir -p "$d"
+if [ -n "$2" ]; then printf '%s\n' "$2" > "$d/$1"; else rm -f "$d/$1"; fi
+if [ -n "$3" ]; then c="$HOME/.config/herdr-claude"; mkdir -p "$c"; printf '%s' "$3" > "$c/run.sh"; chmod +x "$c/run.sh"; fi
+true`;
+
+export async function setSidebar(job, space) {
+  const r = await sh(SIDEBAR, [job.sidebarId, space ?? "", job.claude ? RUNNER : ""], job.machine);
+  if (r.code !== 0) throw new Error(r.stderr.trim() || `couldn't save the setting (${r.code})`);
 }
 
 export async function removeRun(job) {

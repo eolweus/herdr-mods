@@ -1,11 +1,11 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, exec, hc, layout, machines, notify, openOverlay, props, run, settings, setShared, shared, theme } from "herdr";
+import { checking, closeOverlay, exec, hc, layout, machines, notify, openOverlay, props, run, settings, setShared, shared, spaces, theme } from "herdr";
 import { ACTIONS, DETAIL, LIST, assignGroups, parseDetail, parseJobs, parseLaunchd, systemdCalendar } from "./jobs.js";
-import { ClaudeEditor, openEditor, readPrompt, removeRun } from "./claude.js";
+import { ClaudeEditor, openEditor, readPrompt, removeRun, setSidebar } from "./claude.js";
 
 const EVERY_MS = 30000;
-const ACTIONS_W = 460;
+const ACTIONS_W = 560;
 const LINE = 18;
 
 const PRESETS = {
@@ -106,7 +106,7 @@ export default class Scheduler extends View {
     const field = props()?.field;
     if (field === "claude") { this.handle = cx.focus_handle(); return void (this.claudeEditor = new ClaudeEditor(props(), cx)); }
     this.edit = props()?.edit ?? null;
-    if (this.edit) return field === "group" ? this.initGroupEditor(cx) : this.initEditor(cx);
+    if (this.edit) return field === "group" ? this.initGroupEditor(cx) : field === "sidebar" ? this.initSidebarEditor(cx) : this.initEditor(cx);
     this.jobs = {};
     this.errors = {};
     this.armed = null;
@@ -176,6 +176,10 @@ export default class Scheduler extends View {
   editGroup(job) {
     const groups = [...new Set(Object.values(this.jobs).flat().map((j) => j.group).filter(Boolean))].sort();
     openOverlay({ mod: "scheduler", kind: "dialog", width: 440, props: { edit: job, field: "group", groups } });
+  }
+
+  editSidebar(job) {
+    openOverlay({ mod: "scheduler", kind: "dialog", width: 460, props: { edit: job, field: "sidebar" } });
   }
 
   // Pause or resume every job in a group that isn't already there, one after another.
@@ -270,6 +274,7 @@ export default class Scheduler extends View {
           ? this.button(`edit-${job.id}`, "pencil", "Edit", () => openEditor(job, this.slugs()), t)
           : this.button(`edit-${job.id}`, "pencil", "Schedule", () => this.editSchedule(job), t))
         .child(this.button(`grp-${job.id}`, "tag", "Group", () => this.editGroup(job), t))
+        .when(Boolean(job.sidebarId), (el) => el.child(this.button(`sb-${job.id}`, "chat", job.sidebar ? "In sidebar" : "Sidebar", () => this.editSidebar(job), t)))
         .when(Boolean(c?.last?.session_id), (el) => el.child(this.button(`chat-${job.id}`, "chat", "Open chat", () => this.openChat(job), t)))
         .when(!c && job.kind !== "cron", (el) => el.child(this.button(`log-${job.id}`, "logs", "Logs", (cx) => this.logs(job, cx), t)))
         .when(Boolean(job.overridden) && !c, (el) => el.child(this.button(`rst-${job.id}`, "reset", "Original", (cx) => this.do(job, "reset", cx), t)))
@@ -680,9 +685,71 @@ export default class Scheduler extends View {
         .child(button("ge-save", this.saving ? "Saving…" : "Save", true, (_e, cx) => this.saveGroup(cx))));
   }
 
+  initSidebarEditor(cx) {
+    this.choice = this.edit.sidebar ?? null;
+    this.error = null;
+    this.saving = false;
+    this.handle = cx.focus_handle();
+  }
+
+  saveSidebar(cx, space = this.choice) {
+    if (this.saving) return;
+    this.saving = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await setSidebar(this.edit, space);
+        setShared("scheduler.changed", Date.now());
+        closeOverlay(props().overlay);
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        this.saving = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // Where a job's runs open as a chat: a space on the job's machine, or nowhere (headless claude -p).
+  renderSidebarEditor() {
+    const t = theme();
+    const job = this.edit;
+    const bare = (id) => id.split("/").pop();
+    const list = spaces().filter((s) => (s.machine ?? null) === (job.machine ?? null));
+    const gone = job.sidebar && !list.some((s) => bare(s.id) === job.sidebar);
+    const row = (s) => {
+      const on = this.choice === bare(s.id);
+      return h_flex().id(`sp-${s.id}`).px(10).py(6).gap(8).items_center().rounded(7).cursor_pointer()
+        .border_1().border_color(on ? t.accent : t.border).bg(on ? t.selected : t.raised).hover((x) => x.bg(t.hover))
+        .on_click((_e, cx) => { this.choice = bare(s.id); cx.notify(); })
+        .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(s.name || bare(s.id)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(s.folder ?? ""));
+    };
+    const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
+      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .hover((x) => x.opacity(0.88)).on_click(action).child(text);
+    return v_flex().id("sb-edit").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
+      .w_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center()
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().text_size(15).font_semibold().truncate().child(`Open runs in the sidebar · ${job.claude?.name ?? job.name}`))
+          .child(div().text_size(11.5).text_color(t.dim).child(`${machineLabel(job.machine)} · each run opens as a chat tab in the space you pick`)))
+        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .when(Boolean(gone), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child("The space it was set to is gone, so runs don't open anywhere. Pick another.")))
+      .child(div().id("sb-list").max_h(280).overflow_y_scrollbar().child(v_flex().gap(5).children(list.map(row))))
+      .when(!list.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(`No spaces on ${machineLabel(job.machine)} are open.`)))
+      .child(div().text_size(10.5).text_color(t.dim).child("A run in the sidebar is a herdr-chat chat in the engine's default mode, so the job's permission and tool settings don't apply. Off runs it headless with claude -p. Every run is listed under Scheduled runs in chat history either way."))
+      .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
+      .child(h_flex().pt(6).gap(8).justify_end()
+        .when(Boolean(job.sidebar), (el) => el.child(button("sb-off", "Turn off", false, (_e, cx) => this.saveSidebar(cx, null))))
+        .child(button("sb-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
+        .child(button("sb-save", this.saving ? "Saving…" : "Save", true, (_e, cx) => this.saveSidebar(cx))));
+  }
+
   render(cx) {
     if (this.claudeEditor) return this.claudeEditor.render(this.handle);
-    if (this.edit) return props()?.field === "group" ? this.renderGroupEditor() : this.renderEditor();
+    if (this.edit) return props()?.field === "group" ? this.renderGroupEditor() : props()?.field === "sidebar" ? this.renderSidebarEditor() : this.renderEditor();
     const visible = shown();
     const changed = shared("scheduler.changed") ?? 0;
     if ((visible && !this.wasShown) || changed !== this.seen) {
