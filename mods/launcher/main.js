@@ -24,10 +24,10 @@ export default class Launcher extends View {
     this.direction = p.direction ?? "right";
     this.space = spaces().find((s) => s.id === focused()?.space);
     this.spaceMachine = this.space?.machine ?? null;
-    this.machine = this.spaceMachine;
-    this.home = this.machine ? null : home();
     this.source = this.mode === "tab" ? null : this.sourcePane();
-    this.cwd = p.cwd ?? this.paneCwd(this.source) ?? this.spaceCwd() ?? this.space?.folder ?? null;
+    this.machine = this.paneMachine(this.source);
+    this.home = this.machine ? null : home();
+    this.cwd = p.cwd ?? this.paneCwd(this.source) ?? (this.machine === this.spaceMachine ? this.spaceCwd() ?? this.space?.folder : this.home) ?? null;
     this.pickId = null;
     this.keys = InputState.new({});
     this.keys.on("change", (_e, cx) => {
@@ -97,6 +97,13 @@ export default class Launcher extends View {
     return this.me;
   }
 
+  // A chat can run on another machine than its space, as handoffs do.
+  paneMachine(pane) {
+    const chat = pane && shared("herdr-chat:chats")?.[pane];
+    if (!chat || !("machine" in chat)) return this.spaceMachine;
+    return machines().some((m) => m.name === chat.machine) ? chat.machine : null;
+  }
+
   paneCwd(pane) {
     const x = pane && panes().find((y) => y.pane === pane);
     if (!x) return null;
@@ -110,7 +117,7 @@ export default class Launcher extends View {
   // Like Herdr's own mods: a space's folder is where its first terminal or chat is now.
   spaceCwd() {
     const tabs = new Set((this.space?.tabs ?? []).map((t) => t.id));
-    for (const x of panes()) if (tabs.has(x.tab) && x.mod !== "launcher") {
+    for (const x of panes()) if (tabs.has(x.tab) && x.mod !== "launcher" && this.paneMachine(x.pane) === this.spaceMachine) {
       const cwd = this.paneCwd(x.pane);
       if (cwd) return cwd;
     }
