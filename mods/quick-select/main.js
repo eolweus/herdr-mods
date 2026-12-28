@@ -8,6 +8,7 @@ const PATTERNS = [
   ["uuid", String.raw`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`],
   ["path", String.raw`(?:~|\.{1,2}|[\w.@+-]+)?(?:/[\w.@~+-]+)+/?(?::\d+(?::\d+)?)?`],
   ["ticket", String.raw`\b[A-Z][A-Z0-9]+-\d+\b`],
+  ["code", String.raw`\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`],
   ["ip", String.raw`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`],
   ["hash", String.raw`\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b`],
   ["color", String.raw`#[0-9a-fA-F]{6}\b`],
@@ -223,27 +224,37 @@ function locate(hay, needle) {
   return best;
 }
 
-// A chat token only stretches an OCR piece when the screen shows it wrapping: the piece's line runs into the token's
-// next characters on the line below, or picks up from the line above.
+const below = (a, b) => Math.abs(b.y - (a.y + a.h * 1.6)) < a.h * 1.1;
+
+// A token only stretches an OCR piece when the screen shows it wrapping: the piece's line runs into the token's next
+// characters on the line below, or picks up from the line above. Returns how many characters differ there, or Infinity.
 function continues(m, token, lines) {
   const cx = m.x + m.w / 2, cy = m.y + m.h / 2;
   const line = lines.find((l) => cx >= l.x && cx <= l.x + l.w && cy >= l.y && cy <= l.y + l.h);
   const at = line?.text.indexOf(m.text) ?? -1;
-  if (at < 0) return false;
-  const near = (l, dir) => Math.abs(l.y - (line.y + dir * line.h * 1.6)) < line.h * 1.1;
+  if (at < 0) return Infinity;
+  let best = Infinity;
+  const compare = (hay, needle) => {
+    const d = within(hay, needle);
+    if (d <= slack(needle)) best = Math.min(best, d);
+  };
   const tail = line.text.slice(at).trimEnd();
   const t = locate(token, tail);
-  if (t >= 0) {
-    const after = token.slice(t + tail.length, t + tail.length + 16);
-    if (after && lines.some((l) => near(l, 1) && within(l.text.trim().slice(0, after.length + 2), after) <= slack(after))) return true;
+  const rest = t >= 0 ? token.slice(t + tail.length) : "";
+  if (rest) {
+    for (const l of lines) {
+      const next = l.text.trim();
+      const after = rest.slice(0, next.length);
+      if (after && below(line, l)) compare(next.slice(0, after.length + 2), after);
+    }
   }
-  const head = line.text.slice(0, at + m.text.length).trimStart();
+  const head = (line.text.slice(0, at + m.text.length) + /^\S*/.exec(line.text.slice(at + m.text.length))[0]).trimStart();
   const h = locate(token, head);
   if (h > 0) {
     const before = token.slice(Math.max(0, h - 16), h);
-    if (lines.some((l) => near(l, -1) && within(l.text.trim().slice(-(before.length + 2)), before) <= slack(before))) return true;
+    for (const l of lines) if (below(l, line)) compare(l.text.trim().slice(-(before.length + 2)), before);
   }
-  return false;
+  return best;
 }
 
 // OCR misreads monospace now and then (l/1, O/0) and sees a wrapped URL as separate lines; terminal and chat text are the truth.
@@ -261,8 +272,8 @@ function correct(matches, lines, chat) {
         const d = distance(m.text, t.text);
         if (d < bestD) { best = t; bestD = d; }
       } else if (longer > 0 && (t.wrapped || t.chat)) {
-        if (locate(t.text, m.text) < 0 || (t.chat && !continues(m, t.text, lines))) continue;
-        const d = within(t.text, m.text);
+        if (locate(t.text, m.text) < 0) continue;
+        const d = within(t.text, m.text) + continues(m, t.text, lines);
         if (d < bestD) { best = { ...t, wrapped: true }; bestD = d; }
       }
     }
@@ -283,13 +294,15 @@ function correct(matches, lines, chat) {
 // Rows of a wrapped token that matched nothing on their own (the tail of a URL) still get its box.
 function fragments(hints, lines, wrapped) {
   const out = [];
-  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  for (const l of lines) {
+  // OCR boxes of neighbouring rows can touch, so only a real vertical overlap counts.
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w
+    && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.3;
+  for (const l of [...lines].sort((a, b) => a.y - b.y)) {
     const s = l.text.trim();
     // The last row of a wrapped URL in a chat can go on with words; the URL is its first one.
     const seg = s.split(/\s+/)[0];
     if (seg.length < 6) continue;
-    const owner = wrapped.find((w) => hints.some((h) => h.text === w) && within(w, seg) <= slack(seg));
+    const owner = wrapped.find((w) => within(w, seg) <= slack(seg) && [...hints, ...out].some((h) => h.text === w && (below(h, l) || below(l, h))));
     if (!owner || hints.some((h) => overlaps(h, l))) continue;
     const label = hints.find((h) => h.text === owner).label;
     out.push({ text: owner, x: l.x, y: l.y, w: l.w * (seg.length / s.length), h: l.h, label, fragment: true });
@@ -402,12 +415,7 @@ export default class QuickSelect extends View {
     const names = labels(byText.size);
     const hints = matches.map((m) => ({ ...m, label: names[byText.get(m.text)] }));
     // A wrapped token's label goes on its first row only.
-    const seen = new Set();
-    for (const h of [...hints].sort((a, b) => a.y - b.y)) {
-      if (!h.wrapped) continue;
-      if (seen.has(h.text)) h.fragment = true;
-      seen.add(h.text);
-    }
+    for (const h of hints) h.fragment = Boolean(h.wrapped && hints.some((o) => o !== h && o.wrapped && o.text === h.text && o.y < h.y && below(o, h)));
     this.hints = [...hints, ...fragments(hints, lines, wrapped)];
   }
 
