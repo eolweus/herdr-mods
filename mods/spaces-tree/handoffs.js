@@ -3,8 +3,8 @@
 import { appHome, exec, home, machines, notify, panes, readTextFile, setShared, shared, spaces, writeTextFile } from "herdr";
 
 export const HANDOFF = "#a970ff";
-// One-off handoffs are purple, orchestrated ones teal, and standalone ones (the person's own) neutral.
-const KIND_COLORS = { orchestrated: "#22a99a", standalone: "#8c929c" };
+// One-off handoffs are purple, reviews pink, orchestrated ones teal, and standalone ones (the person's own) neutral.
+const KIND_COLORS = { review: "#e255a1", orchestrated: "#22a99a", standalone: "#8c929c" };
 export const kindColor = (h) => KIND_COLORS[h?.kind] ?? HANDOFF;
 const PORT = 7777;
 // A machine that stops answering keeps its last list this long, so a blip doesn't drop rows.
@@ -116,10 +116,10 @@ export class Handoffs {
     for (const [id, at] of this.asked) if (Date.now() - at > ASKED_MS) this.asked.delete(id);
     const ps = panes();
     const json = JSON.stringify(list.map((h) => {
-      const { key, machine, id, title, name, status, result, from, cwd, kind, report } = h;
+      const { key, machine, id, title, name, member, status, result, from, cwd, kind, report } = h;
       const up = this.parent({ from }, ps);
       const fromMachine = this.machineOf(String(from ?? "").split("/")[0]);
-      return { key, machine, id, title, name, status, result, from, cwd, kind: kind ?? "once", report: report ?? null, state: this.state(h), label: this.label(machine), fromMachine, fromLabel: this.label(fromMachine), parent: up?.pane ?? null, parentKey: up?.handoff?.key ?? null };
+      return { key, machine, id, title, name, member: member ?? null, status, result, from, cwd, kind: kind ?? "once", report: report ?? null, state: this.state(h), label: this.label(machine), fromMachine, fromLabel: this.label(fromMachine), parent: up?.pane ?? null, parentKey: up?.handoff?.key ?? null };
     }));
     if (json !== this.shared) { this.shared = json; setShared("handoffs", JSON.parse(json)); }
     return list;

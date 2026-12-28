@@ -412,7 +412,7 @@ export default class Spaces extends View {
       : finished && h.result === "done"
         ? div().flex_none().text_size(12).font_bold().text_color(kc).child("✓")
         : this.agentStatus(t, h.status === "idle" ? "idle" : h.status);
-    const kind = h.kind === "orchestrated" ? "Orchestrated handoff" : h.kind === "standalone" ? "Standalone handoff" : "Handoff";
+    const kind = h.kind === "review" ? "Review" : h.kind === "orchestrated" ? "Orchestrated handoff" : h.kind === "standalone" ? "Standalone handoff" : "Handoff";
     const reported = h.report ? `\nLast report (${h.report.status}): ${h.report.note}` : "";
     const line = h_flex().h(26).gap(6).items_center()
       .child(div().flex_none().text_size(14).font_bold().text_color(kc).child("⤷"))
