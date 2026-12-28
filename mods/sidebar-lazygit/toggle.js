@@ -1,5 +1,5 @@
 import { View, div } from "gpui-kit";
-import { checking, closeOverlay, focused, layout, notify, panes, props, run, setShared, shared, terminals, window } from "herdr";
+import { checking, closeOverlay, focused, layout, machines, notify, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
 
 // Shared by every sidebar-* mod as a hard link: mods can't import outside their own folder.
 
@@ -52,6 +52,17 @@ function paneCwd(p) {
   return c?.cwd ?? c?.folder ?? null;
 }
 
+const tabMachine = (tab) => (tab?.includes("/") ? tab.split("/")[0] : null);
+
+// A chat can run on another machine than its tab, as handoffs do.
+function paneMachine(p) {
+  const chat = shared("herdr-chat:chats")?.[p?.pane];
+  if (!chat || !("machine" in chat)) return tabMachine(p?.tab);
+  return machines().some((m) => m.name === chat.machine) ? chat.machine : null;
+}
+
+const quote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+
 // Parking drops a terminal's herdr.tab label, so parked sidebars are remembered here.
 const parkedKey = (kind, tab) => `sidebar.${kind}.${localId(tab)}`;
 
@@ -85,19 +96,32 @@ export function sidebarMod(kind, argv, { compact = false, park = true } = {}) {
         run("pane.focus", { pane: pane.pane });
         return done();
       }
+      const tabPanes = panes().filter((p) => p.tab === f.tab);
+      const source = tabPanes.find((p) => p.focused && paneCwd(p)) ?? tabPanes.find(paneCwd);
+      const folder = paneCwd(source);
+      const machine = source ? paneMachine(source) : tabMachine(f.tab);
+      const away = machine !== tabMachine(f.tab);
+      if (away && !machine && !(term && park)) {
+        // A pane in a remote tab can't run on this Mac, so it opens in the Mac space listed under this one.
+        const space = spaces().find((s) => s.id === f.space);
+        setShared("space.companion.request", { remote: space.id, name: space.name, argv: ["/bin/zsh", "-lc", 'cd "$1" 2>/dev/null; shift; exec "$@"', "zsh", folder, ...argv] });
+        run("spaces-tree.companion");
+        return done();
+      }
       if (compact) makeRoom();
       // Split off the tab's last pane so the sidebar lands on the right edge.
-      const last = panes().filter((p) => p.tab === f.tab).at(-1);
+      const last = tabPanes.at(-1);
       setShared(parkedKey(kind, f.tab), null);
       if (term && !park) run("terminal.kill", { terminal: term.address });
       if (term && park) {
         if (last && !last.focused) run("pane.focus", { pane: last.pane });
         run("terminal.keep", { terminal: term.address, place: "right" });
       } else {
-        const tabPanes = panes().filter((p) => p.tab === f.tab);
-        const folder = paneCwd(tabPanes.find((p) => p.focused)) ?? tabPanes.map(paneCwd).find(Boolean);
+        const command = away && machine
+          ? ["ssh", "-t", machine, `cd ${quote(folder)} 2>/dev/null; exec $SHELL -lc ${quote(argv.map(quote).join(" "))}`]
+          : argv;
         if (last && !last.focused) run("pane.focus", { pane: last.pane });
-        run("terminal.open", { argv: ["env", `HERDR_SIDEBAR=${kind}`, ...argv], place: "right", ...(folder && { folder }) });
+        run("terminal.open", { argv: ["env", `HERDR_SIDEBAR=${kind}`, ...command], place: "right", ...(folder && !away && { folder }) });
       }
 
       let tries = 0;
