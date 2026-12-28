@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import * as fs from "fs/promises";
-import { appHome, checking, exec, layout, machines, readTextFile, run, shared, theme, watchFolder } from "herdr";
+import { appHome, checking, exec, layout, machines, panes, readTextFile, run, shared, spaces, theme, watchFolder } from "herdr";
 
 // What herdr-chat calls this computer (~/.config/herdr-chat/machine, else its host name).
 const localName = () => shared("herdr-chat.machine") ?? "local";
@@ -18,7 +18,7 @@ const SHOW = ["claude", "codex", "antigravity"];
 const ENGINE = `-H "Authorization: Bearer $(cat ~/.config/herdr-chat/token 2>/dev/null)" http://127.0.0.1:\${HERDR_CHAT_PORT:-7777}`;
 const PENDING = `curl -sf -m 4 ${ENGINE}/api/pending`;
 const HELD_MS = 5000;
-const CARD = 128, PEEK = 7, PAD = 10, GAP = 8, HEAD = 36, WIDE = 320, MAX_SHOWN = 4;
+const CARD = 146, PEEK = 7, PAD = 10, GAP = 8, HEAD = 36, WIDE = 320, MAX_SHOWN = 4;
 const MOTION = { duration: 260, easing: "ease-out" };
 
 function own(node) {
@@ -49,6 +49,31 @@ function row(label, used, resets, now) {
   const reset = resets && resets <= now;
   const pct = reset ? 0 : Math.max(0, Math.min(100, used ?? 0));
   return { label, pct, until: reset || !resets ? null : resets - now };
+}
+
+// A handoff's chat titles itself after its prompt, which opens with the handoff's id.
+const named = (s) => { const n = String(s ?? "").split("\n")[0].trim(); return n && !/^(re: )?Handoff \d{8}T\d{6}-\w+/.test(n) ? n : null; };
+
+// "munin/chat:<key>" to the chat's title, from the sidebar's handoffs and herdr-chat's open chats.
+function chatNames() {
+  const handoffs = shared("handoffs") ?? [], chats = shared("herdr-chat:chats") ?? {};
+  const tabs = new Map(spaces().flatMap((s) => s.tabs ?? []).map((x) => [x.id, x]));
+  const tabOf = new Map(panes().map((p) => [p.pane, tabs.get(p.tab)]));
+  const here = (m) => (!m || m === localName() ? null : m);
+  return (addr) => {
+    const [, machine, key] = /^([^/]+)\/chat:(.+)$/.exec(addr ?? "") ?? [];
+    if (!key) return null;
+    const same = (x) => x?.key === key && here(x.machine) === here(machine);
+    const sent = named(handoffs.find(same)?.title);
+    if (sent) return sent;
+    const open = Object.entries(chats).filter(([, c]) => same(c)).sort(([a], [b]) => tabOf.has(b) - tabOf.has(a));
+    for (const [pane, c] of open) {
+      const tab = tabOf.get(pane);
+      const name = named(c.handoffTitle) ?? named(tab?.named ? tab.name : null) ?? named(c.title);
+      if (name) return name;
+    }
+    return null;
+  };
 }
 
 async function readJson(path) {
@@ -127,6 +152,10 @@ export default class Usage extends View {
       }));
       this.loaded = true;
       this.held = found.flat().filter((h) => !this.busy.has(h.id)).sort((a, b) => String(a.created).localeCompare(String(b.created)));
+      if (this.held.length) {
+        const nameOf = chatNames();
+        for (const h of this.held) { h.sender = nameOf(h.from); h.receiver = nameOf(h.to); }
+      }
       if (this.held.length < 2 && this.pop) this.pop = 0;
       cx.notify();
     });
@@ -158,16 +187,20 @@ export default class Usage extends View {
   info(h) {
     const from = String(h.from ?? "").split("/")[0] || "?";
     const lines = String(h.body ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-    const title = h.title || lines.shift() || "Handoff";
+    const to = String(h.to ?? "").split("/")[0] || "?";
+    const sender = h.sender ?? (h.dm ? named(h.title) : null) ?? (h.by ? `@${h.by}` : null);
+    // A message is titled after the chat that sent it, a handoff after its task.
+    const title = h.dm ? sender ?? `A chat on ${from}` : named(h.title) ?? lines.shift() ?? "Handoff";
+    const route = h.dm ? `to ${h.receiver ?? `a chat on ${to}`}` : sender ? `from ${sender}` : `to ${h.receiver ?? to}`;
     const secs = (Date.now() - Date.parse(h.created)) / 1000;
     const ago = !Number.isFinite(secs) ? "" : secs < 60 ? "now" : `${left(secs)} ago`;
     const why = String(h.state?.held ?? "").replace(/^handoffs to \S+ wait for your approval$/, "") || null;
-    return { from, title, preview: lines.join(" "), ago, why };
+    return { from, title, route, preview: lines.join(" "), ago, why };
   }
 
   // One notification, a fixed height so the stack and the popover can move it by its corners.
   card(h, t, more = 0) {
-    const { from, title, preview, ago, why } = this.info(h);
+    const { from, title, route, preview, ago, why } = this.info(h);
     const btn = (id, label, primary, fn) => div().id(id).flex_1().h(28).flex().items_center().justify_center().rounded(8).cursor_pointer()
       .text_size(12).font_semibold().bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
       .hover((s) => s.opacity(0.85)).on_click((e, cx) => { cx.stop_propagation(); fn(e, cx); }).child(label);
@@ -182,7 +215,8 @@ export default class Usage extends View {
             .text_color(t.solid_foreground).opacity(this.pop === 2 ? 0 : 1).transition("opacity", MOTION).child(`+${more}`))))
         .child(v_flex().gap(1)
           .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
-          .when(Boolean(preview), (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(preview)))
+          .child(div().truncate().text_size(11.5).text_color(t.foreground).child(route))
+          .when(Boolean(preview) && !why, (el) => el.child(div().truncate().text_size(11.5).text_color(t.muted).child(preview)))
           .when(Boolean(why), (el) => el.child(div().truncate().text_size(11).text_color(t.blocked).child(why)))))
       .child(h_flex().gap(6)
         .child(btn(`held-no-${h.id}`, "Reject", false, (_e, cx) => this.decide(h, false, cx)))
@@ -282,12 +316,12 @@ export default class Usage extends View {
     return this.settings.hide_unused === false ? out : out.filter((sec) => sec.rows.some((r) => r.pct > 0));
   }
 
-  // The block grows and shrinks with the sections shown; a held handoff card needs its old 170.
+  // The block grows and shrinks with the sections shown; a held handoff card needs 188.
   fit(sections, narrow, cx) {
     const block = own(layout());
     if (!block?.id || narrow || !this.settings.loaded) return;
     const rows = sections.reduce((n, s) => n + s.rows.length, 0);
-    const want = this.held?.length ? 170 : this.settings.compact && sections.length ? 56 : Math.max(40, 26 + sections.length * 64 - 12 + (rows - sections.length) * 31);
+    const want = this.held?.length ? 188 : this.settings.compact && sections.length ? 56 : Math.max(40, 26 + sections.length * 64 - 12 + (rows - sections.length) * 31);
     if (block.size?.px === want || this.sized === want) return;
     this.sized = want;
     cx.timer.after(0, () => run("layout.resize", { id: block.id, px: want }));
