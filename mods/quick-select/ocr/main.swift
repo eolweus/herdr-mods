@@ -67,6 +67,16 @@ func regexes(_ patterns: [[String]]) throws -> [(String, NSRegularExpression)] {
     return out
 }
 
+struct VisionFailure: Error { let message: String }
+
+// Two processes compiling the model into a cold cache at once (first run after a macOS update) both fail.
+func locked(_ body: () throws -> Void) rethrows {
+    let fd = open((Bundle.main.executablePath ?? CommandLine.arguments[0]) + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    if fd >= 0 { flock(fd, LOCK_EX) }
+    defer { if fd >= 0 { close(fd) } }
+    try body()
+}
+
 func recognize(_ req: Request) throws -> Data {
     let res = try regexes(req.patterns)
     guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: req.image) as CFURL, nil),
@@ -76,7 +86,9 @@ func recognize(_ req: Request) throws -> Data {
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
     request.minimumTextHeight = 0
-    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+    do {
+        try locked { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) }
+    } catch { throw VisionFailure(message: "\(error)") }
 
     func box(_ r: CGRect) -> (Double, Double, Double, Double) {
         (Double(r.minX) * W, (1 - Double(r.maxY)) * H, Double(r.width) * W, Double(r.height) * H)
@@ -139,7 +151,9 @@ func serve(_ path: String, warm: Int32) -> Never {
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         if poll(&p, 1, warm * 1000) == 0 {
             if !FileManager.default.fileExists(atPath: path) { exit(0) }
-            if let r = last { _ = try? recognize(r) }
+            if let r = last {
+                do { _ = try recognize(r) } catch is VisionFailure { unlink(path); exit(1) } catch {}
+            }
             continue
         }
         let c = accept(fd, nil, nil)
@@ -152,12 +166,18 @@ func serve(_ path: String, warm: Int32) -> Never {
             data.append(buf, count: n)
         }
         let reply: Data
+        var broken = false
         do {
             let line = data.prefix(while: { $0 != 0x0A })
             let req = try JSONDecoder().decode(Request.self, from: line)
             last = req
             reply = try recognize(req)
         } catch let e as Failure {
+            reply = (try? JSONEncoder().encode(["error": e.message])) ?? Data()
+        } catch let e as VisionFailure {
+            // A process whose model failed to load keeps failing; the next read starts a new server.
+            broken = true
+            unlink(path)
             reply = (try? JSONEncoder().encode(["error": e.message])) ?? Data()
         } catch {
             reply = (try? JSONEncoder().encode(["error": "\(error)"])) ?? Data()
@@ -171,6 +191,7 @@ func serve(_ path: String, warm: Int32) -> Never {
             }
         }
         close(c)
+        if broken { exit(1) }
     }
 }
 
@@ -194,6 +215,4 @@ if let i = args.firstIndex(of: "--patterns"), i + 1 < args.count {
 }
 do {
     FileHandle.standardOutput.write(try recognize(Request(image: args[1], patterns: patterns, lines: args.contains("--lines"))))
-} catch let e as Failure {
-    fail(e.message)
-}
+} catch let e as Failure { fail(e.message) } catch { fail("\(error)") }

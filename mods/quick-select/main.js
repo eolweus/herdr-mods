@@ -327,7 +327,7 @@ dir=$1 src=$2 req=$3 shot=$4
 mkdir -p "$dir" && herdr-app shot "$shot" >/dev/null || { echo "window shot failed" >&2; exit 3; }
 v=$(stat -f %m "$src" 2>/dev/null || stat -c %Y "$src")
 bin="$dir/ocr-$v" sock="$dir/ocr-$v.sock"
-ask() { [ -S "$sock" ] && out=$(printf '%s\n' "$req" | nc -U "$sock" 2>/dev/null) && [ -n "$out" ] && printf '%s' "$out"; }
+ask() { [ -S "$sock" ] && out=$(printf '%s\n' "$req" | nc -U "$sock" 2>/dev/null) && [ -n "$out" ] && case $out in '{"error"'*) false;; *) printf '%s' "$out";; esac; }
 ask && exit 0
 if [ ! -x "$bin" ]; then
   rm -f "$dir"/ocr-*
